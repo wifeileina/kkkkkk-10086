@@ -163,8 +163,8 @@ export class Bilibili extends Base {
               }
             }))
             const { text, selectable } = buildTierMessage(this.e, sizedTiers, getTierSizeLimitBytes('bilibili'))
-            await this.e?.reply?.(text)
-            return { type: 'bilibili_tier_selection', bvid: iddata.bvid, tiers: selectable }
+            const tierMsg = await this.e?.reply?.(text)
+            return { type: 'bilibili_tier_selection', bvid: iddata.bvid, tiers: selectable, tierMessageId: tierMsg?.message_id }
           }
 
           const { owner, pic, title, stat, desc } = infoData.data.data
@@ -341,7 +341,8 @@ export class Bilibili extends Base {
             playUrlPayload.accept_description = correctList.accept_description
             /** 获取第一个视频流的大小 */
             videoSize = await getvideosize(correctList.videoList[0]?.base_url || '', playUrlPayload.dash?.audio?.[0]?.base_url || '', infoData.data.data.bvid)
-            if (correctList.allExceed) videoMeta.sizeExceeded = true
+            // 关闭「发送上限」时不标记超限，信息卡按正常发送展示
+            if (correctList.allExceed && Config.bilibili.limitVideoSize !== false) videoMeta.sizeExceeded = true
             if (correctList.volAdjusted) videoMeta.volAdjusted = true
             // 体积上限下探档位后，展示所选码流的实际大小（与下载一致）
             if (correctList.volAdjusted) {
@@ -393,7 +394,7 @@ export class Bilibili extends Base {
 
           if (hasBilibiliContent('video')) {
             const bypassSizeLimit = canBypassSizeLimit(this.e)
-            if (correctList.allExceed && !bypassSizeLimit) {
+            if (correctList.allExceed && Config.bilibili.limitVideoSize !== false && !bypassSizeLimit) {
               markParseLimited(this.e, '体积超限')
               await this.e.reply(`解析到的视频所有清晰度均超过 ${Config.bilibili.maxAutoVideoSize || 100}MB，已停止下载\n当前体积上限：${Config.bilibili.maxAutoVideoSize || 100}MB` + overLimitTipSuffix(), { reply: true })
             } else if (Config.upload.usefilelimit && Number(videoSize) > Number(Config.upload.filelimit) && !bypassSizeLimit) {
@@ -499,7 +500,7 @@ export class Bilibili extends Base {
               bvid: videoInfo.data.result.season_id.toString(),
               qn: Config.bilibili.videoQuality
             }, simplify, playUrlData.result.dash.audio[0].base_url)
-            if (correctList.allExceed && !canBypassSizeLimit(this.e)) {
+            if (correctList.allExceed && Config.bilibili.limitVideoSize !== false && !canBypassSizeLimit(this.e)) {
               markParseLimited(this.e, '体积超限')
               this.e.reply(`解析到的视频所有清晰度均超过 ${Config.bilibili.maxAutoVideoSize || 100}MB，已停止下载\n当前体积上限：${Config.bilibili.maxAutoVideoSize || 100}MB` + overLimitTipSuffix(), { reply: true })
               break
@@ -1602,10 +1603,10 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
       }
     }
 
-    // 体积上限下探：所选档位体积超过 maxAutoVideoSize 时自动下调到能发出的档位
+    // 体积上限下探：仅「发送上限」开启时对指定画质做下探；关闭后按所选画质直接下载
     let volAdjusted = false
     let volSetSizeMb = 0
-    if (Config.bilibili.limitVideoSize !== false && matchedVideo && videoList.length > 1) {
+    if (matchedVideo && videoList.length > 1 && Config.bilibili.limitVideoSize !== false) {
       const vpLimit = qualityOptions?.maxAutoVideoSize || Config.bilibili.maxAutoVideoSize || 100
       const vpLimitBytes = vpLimit * 1024 * 1024
       try {
@@ -1668,11 +1669,9 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
   logger.info('所有视频大小结果:', results)
 
   // 将结果对象的值转换为数字，并找到最接近但不超过 qualityOptions.maxAutoVideoSize 或 Config.bilibili.maxAutoVideoSize 的值
-  // 关闭「视频体积上限」时不按体积筛选，直接取最高清晰度档
-  const sizeLimitEnabled = Config.bilibili.limitVideoSize !== false
-  const maxSize = sizeLimitEnabled
-    ? (qualityOptions?.maxAutoVideoSize || Config.bilibili.maxAutoVideoSize || 100)
-    : Infinity
+  // 关闭「发送上限」时仍按该上限向下选择档位，只是超限时不再拦截发送
+  const limitMb = Number(qualityOptions?.maxAutoVideoSize || Config.bilibili.maxAutoVideoSize || 100)
+  const maxSize = limitMb > 0 ? limitMb : Infinity
   logger.info('最大允许大小:', maxSize, 'MB')
 
   /** @type {number | null} */
@@ -1691,12 +1690,6 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
     /** @type {number} */
     const size = parseFloat(sizeStrVal.replace('MB', ''))
     logger.info(`检查视频ID ${idNum} (${qnd[idNum]}), 大小: ${size}MB`)
-
-    // 关闭体积上限：忽略体积，直接取清晰度 id 最高的一档
-    if (!sizeLimitEnabled) {
-      if (closestId === null || idNum > closestId) closestId = idNum
-      return
-    }
 
     if (size <= maxSize) {
       // 记录小于限制的最大视频ID
@@ -1728,7 +1721,7 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
   }
 
   // HDR优先：HDR(125)体积通常比4K(120)更小但观感更优，只要HDR体积在限制内则优先选中
-  const hdrSizeStr = sizeLimitEnabled ? results[125] : undefined
+  const hdrSizeStr = results[125]
   if (hdrSizeStr !== undefined) {
     const hdrSize = parseFloat(String(hdrSizeStr).replace('MB', '') || '0')
     if (hdrSize > 0 && hdrSize <= maxSize) {

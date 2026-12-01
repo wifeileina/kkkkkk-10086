@@ -261,24 +261,25 @@ const selectVideoStream = (streamData, bypass = false) => {
   }
 
   if (quality === 'adapt') {
-    // 关闭「视频体积上限」时不设限制，直接取最高清晰度码流
-    if (Config.xiaohongshu.limitVideoSize === false) {
-      xhsSizeExceeded = false
-      xhsExceedBytes = 0
-      return streams[0]
-    }
+    // 自动画质：始终按「发送上限」向下选择档位（关闭后仅取消拦截，选择逻辑不变）
     xhsSizeLimitMb = Config.xiaohongshu.maxAutoVideoSize || 50
     const limit = xhsSizeLimitMb * 1024 * 1024
     const sized = streams.filter(s => s.size != null)
-    xhsSizeExceeded = sized.length > 0 && sized.every(s => s.size > limit)
-    if (xhsSizeExceeded) {
-      // 所有清晰度均超过体积上限：取最小清晰度体积用于信息图标红；未获超限指令权限时返回 null 由调用方拦截
-      xhsExceedBytes = sized.reduce((a, b) => ((a.size || 0) < (b.size || 0) ? a : b)).size || 0
-      // 已获超限指令权限：返回最大清晰度档供强制下载，信息图仍保留超限提示
-      return bypass ? streams[0] : null
+    if (sized.length) {
+      const fit = sized.filter(s => (s.size || 0) <= limit)
+      if (fit.length) {
+        xhsSizeExceeded = false
+        xhsExceedBytes = 0
+        // streams 已按体积降序：取不超过上限的最大档
+        return fit[0]
+      }
+      // 全部档位超限：仍下探到最小档，是否拦截由「发送上限」开关决定
+      const smallest = sized.reduce((a, b) => ((a.size || 0) < (b.size || 0) ? a : b))
+      xhsSizeExceeded = Config.xiaohongshu.limitVideoSize !== false
+      xhsExceedBytes = smallest?.size || 0
+      return xhsSizeExceeded ? (bypass ? streams[0] : null) : smallest
     }
-    xhsExceedBytes = 0
-    return streams.find(stream => (stream.size || 0) <= limit) || streams.at(-1)
+    return streams[0]
   }
 
   const targetIndex = qualityPriority.indexOf(quality)
@@ -442,8 +443,8 @@ export class Xiaohongshu extends Base {
         return { type: 'xiaohongshu_tier_selection', note_id: card.note_id || data.note_id, tiers: [] }
       }
       const { text, selectable } = buildTierMessage(this.e, tierList, getTierSizeLimitBytes('xiaohongshu'))
-      await this.e?.reply?.(text)
-      return { type: 'xiaohongshu_tier_selection', note_id: card.note_id || data.note_id, tiers: selectable }
+      const tierMsg = await this.e?.reply?.(text)
+      return { type: 'xiaohongshu_tier_selection', note_id: card.note_id || data.note_id, tiers: selectable, tierMessageId: tierMsg?.message_id }
     }
 
     let emojiData = []

@@ -65,8 +65,8 @@ export default class KuaiShou extends Base {
     if (this.tierMode === true) {
       const tierList = buildKuaishouTierList(videoDetail.photo)
       const { text, selectable } = buildTierMessage(this.e, tierList, getTierSizeLimitBytes('kuaishou'))
-      await this.e?.reply?.(text)
-      return { type: 'kuaishou_tier_selection', photoId: videoDetail.photo?.id, tiers: selectable }
+      const tierMsg = await this.e?.reply?.(text)
+      return { type: 'kuaishou_tier_selection', photoId: videoDetail.photo?.id, tiers: selectable, tierMessageId: tierMsg?.message_id }
     }
 
     ;Config.app.parseTip && await this.e.reply('检测到快手链接，开始解析')

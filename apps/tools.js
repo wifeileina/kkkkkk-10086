@@ -100,6 +100,27 @@ const getEventUserId = e => String(e.user_id || e.userId || e.sender?.user_id ||
 const getEventGroupId = e => String(e.group_id || e.groupId || 'private')
 const getSelectionKey = e => `${getEventGroupId(e)}:${getEventUserId(e)}`
 
+/**
+ * 撤回机器人发出的档位列表消息。
+ * 档位选择超时或被使用后调用，延迟几秒执行，避免列表与回复/下载结果同时消失；
+ * 适配器不支持撤回时静默忽略。
+ * @param {any} e 事件对象
+ * @param {string|number|(string|number)[]} messageId 消息 ID
+ * @param {number} [delay=5000] 延迟毫秒
+ */
+const recallTierMessage = (e, messageId, delay = 5000) => {
+  const id = Array.isArray(messageId) ? messageId[0] : messageId
+  if (!id) return
+  setTimeout(() => {
+    try {
+      const ret = e?.bot?.recallMsg?.(id)
+      if (ret && typeof ret.catch === 'function') ret.catch(() => {})
+    } catch {
+      // 忽略撤回失败
+    }
+  }, delay)
+}
+
 const recordParseStatistics = async (e, platform) => {
   const groupId = String(e.group_id || e.groupId || 'private')
   const userId = String(e.user_id || e.userId || e.sender?.user_id || e.sender?.userId || 'unknown')
@@ -392,11 +413,14 @@ export class kkkTools extends plugin {
         const selection = {
           aweme_id: result.aweme_id,
           tiers: result.tiers,
+          messageId: result.tierMessageId,
           expiresAt: Date.now() + TIER_SELECTION_TIMEOUT_SECONDS * 1000
         }
         tierSelections.set(key, selection)
         setTimeout(() => {
-          if (tierSelections.get(key) === selection) tierSelections.delete(key)
+          if (tierSelections.get(key) !== selection) return
+          tierSelections.delete(key)
+          recallTierMessage(e, selection.messageId)
         }, TIER_SELECTION_TIMEOUT_SECONDS * 1000)
       }
       await recordParseStatistics(e, 'douyin')
@@ -418,6 +442,8 @@ export class kkkTools extends plugin {
         return true
       }
       tierSelections.delete(key)
+      // 序号已使用：5 秒后撤回档位列表，避免列表继续留在群里
+      recallTierMessage(e, tierSel.messageId)
       // 档位序号选择属于显式指令解析：标记后可由全局「超限指令解析」权限绕过体积上限
       e._xkCommandParse = true
       if (tierSel.platform === 'bilibili') {
@@ -447,7 +473,11 @@ export class kkkTools extends plugin {
       })
       return true
     }
-    if (tierSel) tierSelections.delete(key)
+    // 档位选择已过期：清理并撤回列表，避免残留无法再用的档位
+    if (tierSel) {
+      tierSelections.delete(key)
+      recallTierMessage(e, tierSel.messageId)
+    }
 
     const selection = douyinSelections.get(key)
     if (!selection) return false
@@ -531,11 +561,14 @@ export class kkkTools extends plugin {
           bvid: res.bvid,
           url,
           tiers: res.tiers,
+          messageId: res.tierMessageId,
           expiresAt: Date.now() + TIER_SELECTION_TIMEOUT_SECONDS * 1000
         }
         tierSelections.set(key, selection)
         setTimeout(() => {
-          if (tierSelections.get(key) === selection) tierSelections.delete(key)
+          if (tierSelections.get(key) !== selection) return
+          tierSelections.delete(key)
+          recallTierMessage(e, selection.messageId)
         }, TIER_SELECTION_TIMEOUT_SECONDS * 1000)
       }
     })
@@ -580,11 +613,14 @@ export class kkkTools extends plugin {
           platform: 'kuaishou',
           url: Array.isArray(url) ? url[0] : url,
           tiers: res.tiers,
+          messageId: res.tierMessageId,
           expiresAt: Date.now() + TIER_SELECTION_TIMEOUT_SECONDS * 1000
         }
         tierSelections.set(key, selection)
         setTimeout(() => {
-          if (tierSelections.get(key) === selection) tierSelections.delete(key)
+          if (tierSelections.get(key) !== selection) return
+          tierSelections.delete(key)
+          recallTierMessage(e, selection.messageId)
         }, TIER_SELECTION_TIMEOUT_SECONDS * 1000)
       }
     })
@@ -625,11 +661,14 @@ export class kkkTools extends plugin {
           platform: 'xiaohongshu',
           url,
           tiers: res.tiers,
+          messageId: res.tierMessageId,
           expiresAt: Date.now() + TIER_SELECTION_TIMEOUT_SECONDS * 1000
         }
         tierSelections.set(key, selection)
         setTimeout(() => {
-          if (tierSelections.get(key) === selection) tierSelections.delete(key)
+          if (tierSelections.get(key) !== selection) return
+          tierSelections.delete(key)
+          recallTierMessage(e, selection.messageId)
         }, TIER_SELECTION_TIMEOUT_SECONDS * 1000)
       }
     })

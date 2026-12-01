@@ -386,8 +386,8 @@ export class DouYin extends Base {
               return { type: 'douyin_tier_selection', aweme_id: data.aweme_id, tiers: [] }
             }
             const { text, selectable } = buildTierMessage(this.e, tierList, getTierSizeLimitBytes('douyin'))
-            await this.e?.reply?.(text)
-            return { type: 'douyin_tier_selection', aweme_id: data.aweme_id, tiers: selectable }
+            const tierMsg = await this.e?.reply?.(text)
+            return { type: 'douyin_tier_selection', aweme_id: data.aweme_id, tiers: selectable, tierMessageId: tierMsg?.message_id }
           }
           // 降级时评论数据置空（分享页不提供评论接口），避免重复请求失败的 Web API
           const CommentsData = usedSharePage
@@ -801,9 +801,9 @@ export class DouYin extends Base {
               if (best.i !== sourceIndex) sourceIndex = best.i
             }
             // 体积上限下探：开启「自动解析分辨率」时，sourceIndex（hdr/具体档/自动画质）确定后，
-            // 若所选码流超过体积上限则自动下调到能发出的最高清晰度档位；存在≤limit候选即下探成功并自动下载；
-            // 全部档位都超限时下探到体积最小档但保留超限提示，由发送层按权限决定是否发送
-            if (Config.douyin.limitVideoSize !== false && Config.douyin.autoResolution && video.bit_rate?.length) {
+            // 若所选码流超过体积上限则自动下调到上限内最高清晰度档位；
+            // 关闭「发送上限」时仍按上限下探，只是全部档位超限时继续下载（不拦截）
+            if (Config.douyin.autoResolution && video.bit_rate?.length) {
               mp4sizeLimit = Config.douyin.maxAutoVideoSize || 100
               const vpLimitBytes = mp4sizeLimit * 1024 * 1024
               const candidates = video.bit_rate.filter(item => item.format !== 'dash' && (item.play_addr?.data_size || 0) > 0)
@@ -819,7 +819,8 @@ export class DouYin extends Base {
                 if (realIdx >= 0) {
                   sourceIndex = realIdx
                   volumeAdjusted = true
-                  mp4sizeExceeded = fit.length === 0
+                  // 仅开启「发送上限」时才标记超限拦截；关闭时继续下载最小档
+                  mp4sizeExceeded = fit.length === 0 && Config.douyin.limitVideoSize !== false
                 }
               }
             }
