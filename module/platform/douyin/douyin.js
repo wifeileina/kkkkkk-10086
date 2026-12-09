@@ -1,5 +1,6 @@
-import { Base, Config, UploadRecord, Networks, Render, Common, downloadFile, downloadVideo, uploadFile, baseHeaders, processImageUrl, makeForwardMsg, makeForwardMsgBatched, getRemoteFileSize, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, isImageFileSendMode, buildMediaName, sendMediaFiles, shouldArchiveMedia, getTierSizeLimitBytes, buildTierMessage, buildQualityLabel } from '../../utils/index.js'
+import { Base, Config, UploadRecord, Networks, Render, Common, downloadFile, downloadVideo, uploadFile, baseHeaders, processImageUrl, makeForwardMsg, makeForwardMsgBatched, buildForwardTitle, getRemoteFileSize, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, isImageFileSendMode, buildMediaName, sendMediaFiles, shouldArchiveMedia, getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage, buildQualityLabel, pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analyzeCoverTone, buildSizeHint, fitTitleFor, pickInfoQuote, pickInfoCardAvatar, pickCartethyiaLine } from '../../utils/index.js'
 import { getCachedData, setCachedData, runSingleFlightData } from '../../utils/ResourceCache.js'
+import { getFirstUrl, getDouyinQualityHeight, getDouyinQualityRatio, getDouyinMusicUrl, getDouyinLiveVideoUrl } from './utils.js'
 import { parseDouyinViaSharePage } from './sharePage.js'
 import { fetchDouyinDetailViaBrowser } from './webapi.js'
 import { markdown } from '@karinjs/md-html'
@@ -36,7 +37,6 @@ import fs from 'fs'
  * @property {string} video_extra - 额外视频信息
  */
 
-const getFirstUrl = (data) => data?.url_list?.find(Boolean) || ''
 const formatVideoDuration = (duration) => {
   const seconds = Math.floor((duration || 0) / 1000)
   const minutes = Math.floor(seconds / 60)
@@ -52,14 +52,10 @@ const formatVideoStats = (statistics = {}) => [
 
 const hasDouyinContent = (key) => Array.isArray(Config.douyin.sendContent) && Config.douyin.sendContent.includes(key)
 
-const getDouyinMusicUrl = (music) => {
-  if (!music) return ''
-  if (music.play_url?.uri) return music.play_url.uri
-  try {
-    return JSON.parse(music.extra || '{}')?.original_song_url || ''
-  } catch {
-    return ''
-  }
+/** Render 多页时返回数组，展开后放入消息列表，避免合并转发里出现嵌套数组 */
+const pushRenderedMessages = (list, rendered) => {
+  if (Array.isArray(rendered)) list.push(...rendered)
+  else list.push(rendered)
 }
 
 const normalizeForwardText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -94,21 +90,101 @@ const buildDouyinNameParts = (aweme = {}) => {
 }
 
 /** 构造合辑转发标题：@作者 作品描述 #标签，空字段不保留多余空格。 */
-const buildDouyinForwardTitle = (aweme = {}) => {
-  const { author, description, tags } = buildDouyinNameParts(aweme)
-  return [`@${author || '未知用户'}`, description, tags.map((tag) => `#${tag}`).join(' ')]
-    .filter(Boolean)
-    .join(' ')
+const buildDouyinForwardTitle = (aweme = {}) => buildForwardTitle(buildDouyinNameParts(aweme))
+
+/**
+ * 图文信息图：用首图当封面，字段与视频信息图保持一致。
+ * 仅在开启 info 且需要发图时调用；失败只记录日志，不影响图片发送。
+ */
+const sendDouyinImageInfoCard = async (e, aweme = {}) => {
+  const awemeId = aweme.aweme_id
+  if (!hasDouyinContent('info') || !awemeId || shouldSkipInfoGraphic(e, awemeId)) return
+  try {
+    const images = Array.isArray(aweme.images) ? aweme.images : []
+    if (!images.length) return
+    const displayContent = Config.douyin.displayContent || ['cover', 'title', 'author', 'stats']
+    const first = images[0] || {}
+    const coverUrl = first.url_list?.[2] || first.url_list?.[1] || first.url_list?.[0] || ''
+    const template = pickInfoCardTemplate()
+    const layout = resolveInfoCardLayout(template)
+    const tone = displayContent.includes('cover') && coverUrl
+      ? await analyzeCoverTone(coverUrl, {
+        Referer: 'https://www.douyin.com/',
+        Cookie: Config.cookies.douyin || ''
+      })
+      : { cover: '', style: '', orientation: 'landscape', light: null, dark: null, bandHex: '' }
+    // 环绕 / 瀑流的横竖由版式决定；环绕遇到横封面时整卡横向加宽
+    applyInfoCardLayout(tone, layout)
+
+    const desc = aweme.desc || aweme.preview_title || ''
+    const hashtags = [...new Set((desc.match(/#[^\s#]+/g) || []).map((h) => h.slice(1)))]
+    const cleanDesc = desc.replace(/#[^\s#]+/g, '').replace(/[ \t]+/g, ' ').trim()
+    const cardTitle = displayContent.includes('title') ? (cleanDesc || aweme.preview_title || '无标题') : ''
+    const statistics = aweme.statistics || {}
+    const author = aweme.author || {}
+    const music = aweme.music
+    const card = {
+      platform: 'douyin',
+      kicker: 'DOUYIN · IMAGE',
+      brand: '小卡解析 ktxyAria',
+      avatar: pickInfoCardAvatar(),
+      characterLine: pickCartethyiaLine(),
+      brandQuote: await pickInfoQuote(),
+      title: cardTitle,
+      titleSize: fitTitleFor(cardTitle, layout.file, layout.orientation || tone.orientation),
+      desc: '',
+      descHtml: false,
+      hashtags: displayContent.includes('title') ? hashtags : [],
+      titleMeta: [
+        Common.convertTimestampToDateTime(aweme.create_time),
+        `${images.length} 张图`,
+        awemeId
+      ].filter(Boolean),
+      stats: displayContent.includes('stats')
+        ? [
+          { label: '点赞', value: statistics.digg_count },
+          { label: '评论', value: statistics.comment_count },
+          { label: '收藏', value: statistics.collect_count },
+          { label: '分享', value: statistics.share_count }
+        ].map(item => ({ ...item, value: Common.count(item.value) }))
+        : [],
+      author: displayContent.includes('author')
+        ? {
+          name: author.nickname || '无法获取',
+          avatar: getFirstUrl(author.avatar_thumb) || getFirstUrl(author.avatar_larger),
+          id: `抖音号 ${author.unique_id || author.short_id || '无法获取'}`,
+          extra: [
+            { label: '粉丝', value: Common.count(author.follower_count) },
+            { label: '获赞', value: Common.count(author.total_favorited) }
+          ]
+        }
+        : null,
+      music: music
+        ? {
+          title: music.title,
+          author: music.author,
+          cover: getFirstUrl(music.cover_hd) || getFirstUrl(music.cover_large) || getFirstUrl(music.cover_thumb)
+        }
+        : null,
+      qr: '',
+      qrLabel: '',
+      mergeAuthorQr: true
+    }
+    await e.reply(await Render(`infoCard/${layout.file}`, { card, tone, saveId: `infoCard-${template}-douyin-image-${awemeId}` }))
+    markInfoGraphicSent(e, awemeId)
+  } catch (error) {
+    logger.error(`[抖音信息图] 图文封面生成失败: ${error?.message || error}`)
+  }
 }
 
-/** 合并转发里客户端拉取失败的错误特征（DNS/连接异常，多为抖音图床直链） */
-const FORWARD_FETCH_ERROR_RE = /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ECONNRESET|socket hang up|getaddrinfo/i
+/** 合并转发里客户端拉取失败的错误特征（DNS/连接异常、客户端上传图片资源失败等） */
+const FORWARD_FETCH_ERROR_RE = /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ECONNRESET|socket hang up|getaddrinfo|上传转发消息资源失败|上传.*资源失败|资源上传失败|UploadResources/i
 
 /** 把合并转发中的远程图片直链改成本机下载后的 base64，规避客户端侧无法解析图床域名 */
 const localizeForwardImages = async (msgs) => {
-  const localized = []
   let changed = false
-  for (const msg of msgs) {
+  // 并行下载，避免多图图集逐张等待过久
+  const localized = await Promise.all(msgs.map(async (msg) => {
     // 转发元素两种形态：segment.image() 的 { type, file } 与适配器转换后的 { type, data: { file } }
     const file = msg?.file ?? msg?.data?.file
     if (msg?.type === 'image' && typeof file === 'string' && /^https?:\/\//i.test(file)) {
@@ -119,12 +195,11 @@ const localizeForwardImages = async (msgs) => {
       }, 'base64')
       if (local !== file && local.startsWith('base64://')) {
         changed = true
-        localized.push(segment.image(local))
-        continue
+        return segment.image(local)
       }
     }
-    localized.push(msg)
-  }
+    return msg
+  }))
   return { msgs: localized, changed }
 }
 
@@ -165,23 +240,6 @@ const replyForwardWithImageFallback = async (send, msgs) => {
   if (!changed) return status
   logger.warn(`[抖音] 客户端拉取图片直链失败，已改为本机下载后重发: ${reason}`)
   return await dispatch(localized)
-}
-
-const getDouyinLiveVideoUrl = (imageItem) => {
-  const uri = imageItem?.video?.play_addr_h264?.uri || imageItem?.video?.play_addr?.uri
-  return uri ? `https://aweme.snssdk.com/aweme/v1/play/?video_id=${uri}&ratio=1080p&line=0` : ''
-}
-
-/** 画质档位 → 目标视频高度（用于从 bit_rate 挑选最接近的码流） */
-const getDouyinQualityHeight = (quality) => {
-  const map = { '540p': 540, '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
-  return map[quality]
-}
-
-/** 画质档位 → aweme play 接口的 ratio 参数（分享页降级/无码流多档时用） */
-const getDouyinQualityRatio = (quality) => {
-  const map = { '540p': '540p', '720p': '720p', '1080p': '1080p', '2k': '1440p', '4k': '2160p' }
-  return map[quality] || '1080p'
 }
 
 /** 码流高度 → ratio 参数（体积上限下探档位后按实际选中码流换算） */
@@ -411,6 +469,8 @@ export class DouYin extends Base {
           let imagenum = 0
           const image_res = []
           if (!isVideo && !isArticle && hasDouyinContent('image')) {
+            // 图文也用首图生成一张信息图作为封面
+            await sendDouyinImageInfoCard(this.e, VideoData.data.aweme_detail)
             switch (true) {
               // 图集
               case this.is_slides === false && VideoData.data.aweme_detail.images !== null: {
@@ -523,7 +583,7 @@ export class DouYin extends Base {
                     break
                   }
 
-                  if (hasGeneratedLivePhoto) processedImages.push(await buildLivePhotoTipMessage())
+                  if (hasGeneratedLivePhoto) pushRenderedMessages(processedImages, await buildLivePhotoTipMessage())
                   const forwardTitle = buildDouyinForwardTitle(VideoData.data.aweme_detail)
                   try {
                     await replyForwardWithImageFallback(async (msgs) => {
@@ -576,6 +636,12 @@ export class DouYin extends Base {
                     this.bgmIncludedInArchive = true
                   }
                   await sendMediaFiles(this.e, fileItems)
+                  break
+                }
+                // 只有一张图时不再走合并转发：标题与图片合成一条消息
+                if (imageres.length === 1) {
+                  const { msgs } = await localizeForwardImages([imageres[0]])
+                  await this.e.reply([buildDouyinForwardTitle(VideoData.data.aweme_detail), ...msgs])
                   break
                 }
                 const forwardTitle = buildDouyinForwardTitle(VideoData.data.aweme_detail)
@@ -689,7 +755,15 @@ export class DouYin extends Base {
                   this.hasProcessedLiveImage = true
                   break
                 }
-                if (hasGeneratedLivePhoto) images.push(await buildLivePhotoTipMessage())
+                if (hasGeneratedLivePhoto) pushRenderedMessages(images, await buildLivePhotoTipMessage())
+                // 只有一张图时标题与图片合成一条消息
+                if (images.length === 1 && images[0]?.type === 'image') {
+                  const { msgs } = await localizeForwardImages([images[0]])
+                  await this.e.reply([buildDouyinForwardTitle(VideoData.data.aweme_detail), ...msgs])
+                  for (const item of temp) await Common.removeFile(item.filepath, true)
+                  this.hasProcessedLiveImage = true
+                  break
+                }
                 const forwardTitle = buildDouyinForwardTitle(VideoData.data.aweme_detail)
                 try {
                   await replyForwardWithImageFallback(async (msgs) => {
@@ -762,7 +836,7 @@ export class DouYin extends Base {
               分享链接：${logger.green(VideoData.data.aweme_detail.share_url)}
               `)
               // 体积上限：保留完整码流列表，由下方统一下探逻辑在确定 sourceIndex 后选择能发出的档位，避免提前折叠
-              mp4sizeLimit = Config.douyin.maxAutoVideoSize || 100
+              mp4sizeLimit = getAutoSizeLimitMb('douyin', 100)
               mp4sizeExceeded = false
             }
             // 视频地址按适配器分支：
@@ -804,7 +878,7 @@ export class DouYin extends Base {
             // 若所选码流超过体积上限则自动下调到上限内最高清晰度档位；
             // 关闭「发送上限」时仍按上限下探，只是全部档位超限时继续下载（不拦截）
             if (Config.douyin.autoResolution && video.bit_rate?.length) {
-              mp4sizeLimit = Config.douyin.maxAutoVideoSize || 100
+              mp4sizeLimit = getAutoSizeLimitMb('douyin', 100)
               const vpLimitBytes = mp4sizeLimit * 1024 * 1024
               const candidates = video.bit_rate.filter(item => item.format !== 'dash' && (item.play_addr?.data_size || 0) > 0)
               const chosenBytes = video.bit_rate[sourceIndex]?.play_addr?.data_size || 0
@@ -852,7 +926,8 @@ export class DouYin extends Base {
                 }).getLongLink()
               }
             }
-            cover = getFirstUrl(video.animated_cover) || getFirstUrl(video.dynamic_cover) || getFirstUrl(video.cover_original_scale) || getFirstUrl(video.cover) || getFirstUrl(video.origin_cover)
+            // 优先静态高清封面：animated/dynamic cover 多为低分辨率动图，容易糊
+            cover = getFirstUrl(video.cover_original_scale) || getFirstUrl(video.origin_cover) || getFirstUrl(video.cover) || getFirstUrl(video.animated_cover) || getFirstUrl(video.dynamic_cover)
 
             const title = VideoData.data.aweme_detail.preview_title.substring(0, 80).replace(/[\\/:\*\?"<>\|\r\n]/g, ' ') // video title
             g_title = title
@@ -970,34 +1045,69 @@ export class DouYin extends Base {
               // 从标题中提取 #话题 标签（# 后跟随非空格非#的连续字符），正文去掉标签保持整洁
               const hashtags = [...new Set((desc.match(/#[^\s#]+/g) || []).map((h) => h.slice(1)))]
               const cleanDesc = desc.replace(/#[^\s#]+/g, '').replace(/[ \t]+/g, ' ').trim()
-              const videoInfoImg = await Render('douyin/videoInfo', {
-                desc: cleanDesc,
+              // 三套版式：悬浮 / 环绕 / 瀑流 / 随机；标题卡颜色由封面像素决定
+              const template = pickInfoCardTemplate()
+              const layout = resolveInfoCardLayout(template)
+              const useCover = displayContent.includes('cover')
+              const tone = useCover
+                ? await analyzeCoverTone(cover, {
+                  Referer: 'https://www.douyin.com/',
+                  Cookie: Config.cookies.douyin || ''
+                })
+                : { cover: '', style: '', orientation: 'landscape', light: null, dark: null, bandHex: '' }
+              // 环绕 / 瀑流的横竖由版式决定；环绕遇到横封面时整卡横向加宽
+              applyInfoCardLayout(tone, layout)
+              const cardTitle = displayContent.includes('title') ? (cleanDesc || g_title || '无标题') : ''
+              const titleSize = fitTitleFor(cardTitle, layout.file, layout.orientation || tone.orientation)
+              const card = {
+                platform: 'douyin',
+                kicker: 'DOUYIN · VIDEO',
+                brand: '小卡解析 ktxyAria',
+                avatar: pickInfoCardAvatar(),
+                characterLine: pickCartethyiaLine(),
+                brandQuote: await pickInfoQuote(),
+                title: cardTitle,
+                titleSize,
+                desc: '',
+                descHtml: false,
                 hashtags,
-                aweme_id: aweme.aweme_id,
-                share_url: aweme.share_url,
-                image_url: cover,
-                create_time: Common.convertTimestampToDateTime(aweme.create_time),
-                showCover: displayContent.includes('cover'),
-                showTitle: displayContent.includes('title'),
-                showAuthor: displayContent.includes('author'),
-                showStats: displayContent.includes('stats'),
-                statistics: {
-                  digg_count: Common.count(statistics.digg_count),
-                  comment_count: Common.count(statistics.comment_count),
-                  collect_count: Common.count(statistics.collect_count),
-                  share_count: Common.count(statistics.share_count),
-                  recommend_count: Common.count(statistics.recommend_count),
-                  ...(statistics.play_count !== undefined ? { play_count: Common.count(statistics.play_count) } : {})
-                },
-                author: {
-                  name: aweme.author?.nickname || '无法获取',
-                  avatar: getFirstUrl(aweme.author?.avatar_thumb) || getFirstUrl(aweme.author?.avatar_larger),
-                  short_id: aweme.author?.unique_id || aweme.author?.short_id || '无法获取'
-                },
-                user_profile: userProfileView,
-                music: musicInfo,
-                video: videoInfo
-              })
+                titleMeta: [
+                  Common.convertTimestampToDateTime(aweme.create_time),
+                  videoInfo?.duration ? `时长 ${videoInfo.duration}` : '',
+                  videoInfo?.width ? `${videoInfo.width}×${videoInfo.height}` : '',
+                  videoInfo?.size !== '' && videoInfo?.size !== undefined ? `${videoInfo.size}MB` : '',
+                  videoInfo?.isHdr ? 'HDR' : '',
+                  aweme.aweme_id
+                ].filter(Boolean),
+                stats: displayContent.includes('stats')
+                  ? [
+                    { label: '点赞', value: statistics.digg_count },
+                    { label: '评论', value: statistics.comment_count },
+                    { label: '收藏', value: statistics.collect_count },
+                    { label: '分享', value: statistics.share_count }
+                  ].map(item => ({ ...item, value: Common.count(item.value) }))
+                  : [],
+                author: displayContent.includes('author')
+                  ? {
+                    name: aweme.author?.nickname || '无法获取',
+                    avatar: getFirstUrl(aweme.author?.avatar_thumb) || getFirstUrl(aweme.author?.avatar_larger),
+                    id: `抖音号 ${aweme.author?.unique_id || aweme.author?.short_id || '无法获取'}`,
+                    extra: [
+                      { label: '粉丝', value: userProfileView.follower_count },
+                      { label: '获赞', value: userProfileView.total_favorited }
+                    ]
+                  }
+                  : null,
+                music: musicInfo
+                  ? { title: musicInfo.title, author: musicInfo.author, cover: musicInfo.cover }
+                  : null,
+                qr: '',
+                qrLabel: '',
+                // 抖音没有二维码时不会合并；以后补上二维码会自动与作者信息合并
+                mergeAuthorQr: true,
+                hint: buildSizeHint(videoInfo)
+              }
+              const videoInfoImg = await Render(`infoCard/${layout.file}`, { card, tone, saveId: `infoCard-${template}-douyin` })
               await this.e.reply(videoInfoImg)
             }
             markInfoGraphicSent(this.e, aweme.aweme_id)
@@ -1016,6 +1126,7 @@ export class DouYin extends Base {
                 this.e,
                 {
                   video_url: g_video_url,
+                  fileSizeBytes: parsedDataSize,
                   title: {
                     timestampTitle: `tmp_${Date.now()}.mp4`,
                     originTitle: `${g_title}.mp4`

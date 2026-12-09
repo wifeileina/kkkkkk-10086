@@ -1,13 +1,8 @@
+import { escapeHtml } from './html.js'
+
 const urlRegex = /https?:\/\/[-\w._~:/?#[\]@!$&'()*+,;=%]+/g
 
 const linkColor = (useDarkTheme) => useDarkTheme ? '#58B0D5' : '#006A9E'
-
-const escapeHtml = (value) => String(value ?? '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;')
-  .replace(/'/g, '&#39;')
 
 const normalizeInputText = (text) => String(text || '').replace(/<br\s*\/?>/gi, '\n')
 

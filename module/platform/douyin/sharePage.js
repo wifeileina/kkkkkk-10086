@@ -1,18 +1,7 @@
 import { Networks, getRemoteFileSize } from '../../utils/Networks.js'
 
 import { Config } from '../../utils/index.js'
-
-/** 画质档位 → aweme play 接口的 ratio 参数（分享页降级链路无真实多档码流，用 ratio 让服务端返回对应清晰度） */
-const getDouyinQualityRatio = (quality) => {
-  const map = { '540p': '540p', '720p': '720p', '1080p': '1080p', '2k': '1440p', '4k': '2160p' }
-  return map[quality] || '1080p'
-}
-
-/** 画质档位 → 目标视频高度（用于信息图展示换算） */
-const getDouyinQualityHeight = (quality) => {
-  const map = { '540p': 540, '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
-  return map[quality]
-}
+import { getFirstUrl, getDouyinQualityHeight, getDouyinQualityRatio } from './utils.js'
 
 /**
  * 抖音分享页 HTML 解析（Web API 403 时的降级链路）
@@ -138,8 +127,6 @@ const pickVideoData = (routerData) => {
   }
   return null
 }
-
-const getFirstUrl = (data) => Array.isArray(data?.url_list) ? data.url_list.find(Boolean) || '' : ''
 
 /** 分享页降级链路的清晰度梯度（ratio → 短边标称高度，与 douyin.js 的 getDouyinQualityHeight 同一套换算） */
 const QUALITY_LADDER = [

@@ -123,6 +123,7 @@ export const Render = async (path, params) => {
     admin: 'admin/html',
     kuaishou: 'kuaishou/html',
     xiaohongshu: 'xiaohongshu/html',
+    infoCard: 'infoCard/html',
     other: 'other/html',
     version: 'version/html',
     statistics: 'statistics/html',

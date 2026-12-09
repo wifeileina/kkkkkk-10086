@@ -1,0 +1,969 @@
+@charset "UTF-8";
+
+/* 补充字体：系统字体普遍缺少加拿大原住民音节字符（如 ᗜ），用于颜文字标题 */
+@font-face {
+  font-family: "IC Symbols";
+  src: url("../fonts/NotoSansCanadianAboriginal.woff2") format("woff2");
+  font-display: block;
+}
+
+/* 信息图共用样式，画布默认 1440px：悬浮（侵入式，通用）+ 环绕（左侧封面）/ 瀑流（顶部封面） */
+
+.copyright {
+  display: none !important;
+}
+
+/* 页面底色与卡片一致：即使渲染画布比卡片高，多出来的区域也不会是白色 */
+html,
+body.light-mode {
+  background: #f4f1ea;
+}
+
+body.dark-mode {
+  background: #121212;
+}
+
+.ic {
+  --bg: #f4f1ea;
+  --card: #fdfcf8;
+  --pale: #efeade;
+  --ink: #26211a;
+  --body: #5b5448;
+  --soft: #7f7668;
+  --gold: #8a6529;
+  --line: #e6dfd0;
+  --serif: "Songti SC", "Noto Serif SC", "SimSun", "IC Symbols", serif;
+  --sans: "PingFang SC", "HarmonyOSHans-Regular", "Microsoft YaHei", "IC Symbols", system-ui, sans-serif;
+  /* 标题卡颜色：来自服务端像素采样，未采样时回退实色卡 */
+  --ic-title-bg: var(--lt-bg, #fdfcf8);
+  --ic-title-ink: var(--lt-ink, #26211a);
+  --ic-title-soft: var(--lt-soft, #7f7668);
+  --ic-title-line: var(--lt-line, #e6dfd0);
+  --ic-title-gold: var(--lt-gold, #8a6529);
+  --ic-title-shadow: 0 14px 40px rgba(38, 33, 26, 0.14);
+
+  width: var(--ic-width, 1440px);
+  margin: -20px -15px -10px;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body.dark-mode .ic {
+  --bg: #121212;
+  --card: #1b1b1b;
+  --pale: #242424;
+  --ink: #f2f2f2;
+  --body: #c6c6c6;
+  --soft: #9c9c9c;
+  --gold: #cfcfcf;
+  --line: #333333;
+  --ic-title-bg: var(--dk-bg, #1b1b1b);
+  --ic-title-ink: var(--dk-ink, #f2f2f2);
+  --ic-title-soft: var(--dk-soft, rgba(242, 242, 242, 0.66));
+  --ic-title-line: var(--dk-line, #3a3a3a);
+  --ic-title-gold: var(--dk-gold, #cfcfcf);
+  --ic-title-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+.ic-sec {
+  font-size: 18px;
+  letter-spacing: 3px;
+  color: var(--gold);
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+
+.ic-hint {
+  margin-top: 20px;
+  padding: 14px 22px;
+  border: 1px dashed rgba(217, 119, 6, 0.6);
+  border-radius: 10px;
+  background: rgba(255, 140, 0, 0.1);
+  color: #d97706;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+body.dark-mode .ic-hint {
+  background: rgba(200, 200, 200, 0.08);
+  border-color: rgba(200, 200, 200, 0.32);
+  color: #d8d8d8;
+}
+
+.ic-hint.is-muted {
+  background: rgba(120, 120, 120, 0.1);
+  border-color: rgba(120, 120, 120, 0.55);
+  color: #6b7280;
+}
+
+body.dark-mode .ic-hint.is-muted {
+  background: rgba(160, 160, 160, 0.12);
+  border-color: rgba(170, 170, 170, 0.4);
+  color: #b6bcc6;
+}
+
+.ic-owner {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.ic-owner img {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ic-owner .on {
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ic-owner .oi {
+  font-size: 22px;
+  color: var(--soft);
+  margin-top: 6px;
+}
+
+.ic-owner .oex {
+  display: flex;
+  gap: 22px;
+  margin-top: 10px;
+  font-size: 20px;
+  color: var(--soft);
+  flex-wrap: wrap;
+}
+
+.ic-owner .oex span {
+  white-space: nowrap;
+}
+
+.ic-owner .oex b {
+  color: var(--ink);
+  font-size: 24px;
+  margin-left: 6px;
+}
+
+.ic-qr {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ic-qr .code {
+  width: 150px;
+  height: 150px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.ic-qr .code canvas,
+.ic-qr .code img {
+  width: 100% !important;
+  height: 100% !important;
+  display: block;
+}
+
+.ic-qr span {
+  font-size: 20px;
+  color: var(--soft);
+  max-width: 150px;
+  line-height: 1.5;
+}
+
+/* ==================== 悬浮（侵入式，通用，不分横竖） ==================== */
+
+.ic-shell {
+  display: block;
+}
+
+/* 悬浮：顶部品牌栏与封面两侧露出同一底色，视觉上连成一张完整的纸 */
+.ic-poster {
+  background: var(--card);
+  /* 上下留出安全区，适配大圆角屏幕 */
+  padding: 24px 0 32px;
+}
+
+.ic-brandbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 30px 56px 24px;
+}
+
+.ic-brandbar-avatar {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  background: var(--pale);
+}
+
+.ic-brandbar-name {
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: 3px;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.ic-brandbar-text {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* 角色台词：跟在昵称同一行，超长省略 */
+.ic-brandbar-line {
+  font-family: var(--serif);
+  font-size: 18px;
+  letter-spacing: 1px;
+  color: var(--soft);
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 竖封面限高后，完整图居中，两侧由模糊封面填充（原图不裁切） */
+.ic-poster.is-portrait .ic-hero > .ic-hero-img {
+  object-fit: contain;
+  object-position: 50% 50%;
+}
+
+.ic-hero {
+  position: relative;
+  margin: 0 40px;
+  border-radius: 24px;
+  height: var(--ic-cover-h, 560px);
+  overflow: hidden;
+  background: var(--pale);
+}
+
+.ic-hero.is-plain {
+  height: 360px;
+}
+
+.ic-hero > img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 30%;
+}
+
+/* 封面模糊底：竖封面限高时填充两侧空白 */
+.ic-hero > .ic-hero-blur {
+  filter: blur(36px) saturate(140%);
+  transform: scale(1.18);
+  opacity: 0.9;
+}
+
+.ic-danmaku {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.ic-danmaku span {
+  position: absolute;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7), 0 0 2px rgba(0, 0, 0, 0.8);
+}
+
+.ic-title {
+  position: absolute;
+  left: 56px;
+  right: 56px;
+  bottom: 22px;
+  z-index: 3;
+  padding: 20px 32px 16px;
+  background: var(--ic-title-bg);
+  color: var(--ic-title-ink);
+  border: 1px solid var(--ic-title-line);
+  border-radius: 18px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  backdrop-filter: blur(22px) saturate(160%);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+/* 毛玻璃高光：颜色来自封面取样，随封面变化 */
+.ic-title::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 12% 0%, var(--ic-title-hi) 0%, transparent 58%),
+    linear-gradient(115deg, var(--ic-title-hi) 0%, transparent 38%);
+  opacity: 0.75;
+}
+
+.ic-title > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ic-kicker {
+  font-size: 16px;
+  letter-spacing: 5px;
+  font-weight: 700;
+  color: var(--ic-title-gold);
+}
+
+.ic-title h1 {
+  font-family: var(--serif);
+  font-size: 64px;
+  line-height: 1.16;
+  margin: 8px 0 0;
+  font-weight: 600;
+  letter-spacing: 1px;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+/* 深色毛玻璃透明度更低，给标题加一点投影保证可读 */
+body.dark-mode .ic-title h1,
+body.dark-mode .ic-kicker,
+body.dark-mode .ic-tmeta {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+.ic-tmeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 0;
+  margin-top: 10px;
+  font-size: 24px;
+  color: var(--ic-title-soft);
+}
+
+.ic-tmeta span:not(:last-child)::after {
+  content: "·";
+  margin: 0 26px;
+  opacity: 0.5;
+}
+
+.ic-main {
+  display: block;
+  padding: 44px 56px 18px;
+  background: var(--card);
+}
+
+/* 数据统一放在简介下方，横向排成一排 */
+.ic-data {
+  margin-top: 34px;
+}
+
+.ic-desc {
+  font-size: 26px;
+  line-height: 1.9;
+  color: var(--body);
+  margin: 0;
+  word-break: break-word;
+}
+
+.ic-desc p {
+  margin: 0 0 10px;
+}
+
+/* 专栏正文：保留原版的图文混排 */
+.ic-desc .article-paragraph {
+  margin: 0 0 16px;
+}
+
+.ic-desc .article-heading {
+  font-family: var(--serif);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.45;
+  margin: 26px 0 12px;
+  color: var(--ink);
+}
+
+.ic-desc .article-body-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 20px 0;
+  border-radius: 14px;
+}
+
+.ic-desc .article-blockquote {
+  margin: 18px 0;
+  padding: 4px 0 4px 18px;
+  border-left: 4px solid var(--line);
+  color: var(--soft);
+}
+
+.ic-desc .article-code {
+  margin: 18px 0;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--pale);
+  color: var(--body);
+  font-size: 20px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow: hidden;
+}
+
+.ic-desc .article-divider {
+  margin: 24px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.ic-desc .article-link-card {
+  margin: 16px 0;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--pale);
+  color: var(--body);
+}
+
+/* 专栏正文：字量最大，字号和行距单独放大，保证手机端可读 */
+.ic.is-article .ic-desc {
+  font-size: 32px;
+  line-height: 1.86;
+}
+
+.ic.is-article .ic-desc .article-paragraph {
+  margin-bottom: 20px;
+}
+
+.ic.is-article .ic-desc .article-heading {
+  font-size: 38px;
+  margin: 30px 0 14px;
+}
+
+.ic.is-article .ic-desc .article-blockquote {
+  font-size: 32px;
+}
+
+.ic.is-article .ic-desc .article-code {
+  font-size: 24px;
+}
+
+.ic.is-article .ic-desc .article-body-image {
+  margin: 24px 0;
+}
+
+.ic-hashtags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.ic-tag {
+  font-size: 22px;
+  padding: 4px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--soft);
+}
+
+/* 播放/评论/弹幕降级为次要信息：纯文字无边框，紧跟在简介下方 */
+.ic-substats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin-top: 20px;
+  font-size: 21px;
+  color: var(--soft);
+}
+
+.ic-substats:empty {
+  display: none;
+}
+
+.ic-substats .ic-substat b {
+  margin-left: 8px;
+  font-weight: 600;
+  color: var(--body);
+}
+
+.ic-stats {
+  display: flex;
+  gap: 16px;
+}
+
+.ic-stat {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--pale);
+}
+
+.ic-stat b {
+  display: block;
+  font-family: var(--serif);
+  font-size: 44px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ic-stat span {
+  font-size: 20px;
+  letter-spacing: 1px;
+  color: var(--soft);
+}
+
+.ic-music {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 22px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.ic-music img {
+  width: 80px;
+  height: 80px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.ic-music .mt {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ic-music .ma {
+  font-size: 18px;
+  color: var(--soft);
+  margin-top: 4px;
+}
+
+.ic-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 26px;
+  margin-top: 4px;
+}
+
+/* 品牌标注：固定在内容最底部一行，右对齐，与上方内容用分割线隔开 */
+.ic-brandline {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+  margin-top: 26px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font-size: 20px;
+  letter-spacing: 2px;
+  color: var(--soft);
+}
+
+/* 一言：底部品牌行左侧，超长时省略 */
+.ic-quote {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--serif);
+  letter-spacing: 1px;
+  color: var(--soft);
+  opacity: 0.9;
+}
+
+.ic-brand-mark {
+  flex-shrink: 0;
+}
+
+/* ==================== 环绕（左侧封面）/ 瀑流（顶部封面） ==================== */
+
+.ic-bento {
+  /* 上下留出安全区，适配大圆角屏幕 */
+  padding: 24px 0 32px;
+  background: var(--card);
+}
+
+/* 瀑流：与悬浮一致，顶部品牌栏 + 封面两侧留出底色连接上下，高度随封面比例（不裁切） */
+.ic-bento.is-landscape .bento-cover {
+  position: relative;
+  margin: 0 40px;
+  border-radius: 24px;
+  height: var(--ic-bento-cover-h, 560px);
+  overflow: hidden;
+  background: var(--pale);
+}
+
+/* 横版封面：完整图居中，任何比例都不裁切；空出的两侧由模糊封面填充 */
+.ic-bento.is-landscape .bento-cover > img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+}
+
+.ic-bento.is-landscape .bento-cover > .ic-cover-img {
+  object-fit: contain;
+}
+
+.ic-bento.is-landscape .bento-cover > .ic-cover-blur {
+  filter: blur(36px) saturate(140%);
+  transform: scale(1.18);
+  opacity: 0.9;
+}
+
+/* 竖版分割：顶部品牌栏，封面在左侧，内容在右侧；封面按原比例完整显示 */
+.ic-bento.is-portrait {
+  padding: 24px 40px 32px;
+  background: var(--card);
+}
+
+.ic-brandbar.is-split {
+  justify-content: space-between;
+  padding: 30px 0 22px;
+}
+
+.ic-brandbar-id {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ic-brandbar-kicker {
+  font-size: 16px;
+  letter-spacing: 4px;
+  font-weight: 700;
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+/* 平台标识已移到顶部右侧，内容区不再重复 */
+.ic-bento.is-portrait .ic-land-title .ic-kicker {
+  display: none;
+}
+
+/* 竖版分割：封面左浮动，文字从右侧开始排，长文自然绕到封面下方 */
+.ic-bento.is-portrait .bento-body {
+  display: block;
+}
+
+.ic-bento.is-portrait .bento-body::after {
+  content: "";
+  display: block;
+  clear: both;
+}
+
+.ic-bento.is-portrait .bento-cover {
+  position: relative;
+  float: left;
+  width: var(--ic-col, 520px);
+  aspect-ratio: var(--ic-cover-ar, 0.653);
+  margin: 0 36px 24px 0;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--pale);
+}
+
+.ic-bento.is-portrait .bento-cover > img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.ic-bento.is-portrait .bento-cover > .ic-cover-img {
+  object-fit: contain;
+}
+
+.ic-bento.is-portrait .bento-main {
+  position: relative;
+  display: block;
+  padding: 0;
+  background: transparent;
+}
+
+/* 文字块按普通文档流排版，才能环绕左浮动封面 */
+.ic-bento.is-portrait .ic-land-title h1,
+.ic-bento.is-portrait .ic-land-title .ic-tmeta,
+.ic-bento.is-portrait .ic-hashtags,
+.ic-bento.is-portrait .ic-substats {
+  display: block;
+}
+
+.ic-bento.is-portrait .ic-hashtags .ic-tag {
+  display: inline-block;
+  margin: 0 10px 10px 0;
+}
+
+.ic-bento.is-portrait .ic-substats .ic-substat {
+  display: inline-block;
+  margin: 0 26px 8px 0;
+}
+
+/* 数据与作者区分别判断：封面够高时排在右侧，否则落到封面下方 */
+.ic-bento.is-portrait .ic-data,
+.ic-bento.is-portrait .ic-foot {
+  clear: both;
+  margin-left: 0;
+}
+
+.ic-bento.is-portrait.is-data-beside .ic-data,
+.ic-bento.is-portrait.is-foot-beside .ic-foot {
+  clear: none;
+  margin-left: calc(var(--ic-col, 520px) + 36px);
+}
+
+
+
+.ic-bento.is-portrait .bento-main.has-brand {
+  padding-bottom: 0;
+}
+
+/* 竖版品牌行跟随内容排版，长文绕排后仍位于最底部，不横穿封面 */
+.ic-bento.is-portrait .bento-main > .ic-brandline {
+  position: static;
+  clear: both;
+  margin-top: 26px;
+}
+
+/* 封面统一整条置顶（横竖封面都一样），高度由封面宽高比撑开，完整显示不裁切 */
+.ic-bento .bt {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas:
+    "cover cover cover cover"
+    "title title stats stats"
+    "desc desc author qr";
+  gap: 22px;
+}
+
+.ic-bento .bt.no-cover {
+  grid-template-areas:
+    "title title stats stats"
+    "desc desc author qr";
+}
+
+/* 无二维码时，品牌并到作者块右侧，不再单独占一格 */
+.ic-bento .bt.no-qr {
+  grid-template-areas:
+    "cover cover cover cover"
+    "title title stats stats"
+    "desc desc author author";
+}
+
+.ic-bento .bt.no-cover.no-qr {
+  grid-template-areas:
+    "title title stats stats"
+    "desc desc author author";
+}
+
+.ic-bento .tile {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 28px;
+  min-width: 0;
+}
+
+.ic-bento .ic-kicker {
+  color: var(--gold);
+}
+
+.ic-bento .ic-tmeta {
+  color: var(--soft);
+}
+
+.ic-bento .tile-cover {
+  grid-area: cover;
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  height: var(--ic-bento-cover-h, 560px);
+  background: var(--pale);
+}
+
+/* 高度已按封面比例给出，cover 不会产生裁切 */
+.ic-bento .tile-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+}
+
+/* 竖封面限高后，完整图居中，两侧由模糊封面填充 */
+.ic-bento .tile-cover .ic-cover-blur {
+  filter: blur(36px) saturate(140%);
+  transform: scale(1.18);
+  opacity: 0.9;
+}
+
+.ic-bento.is-portrait .tile-cover .ic-cover-img {
+  object-fit: contain;
+}
+
+/* 环绕 / 瀑流：内容区与悬浮一致，只是标题从封面移到内容顶部 */
+.ic-land-title {
+  margin-bottom: 30px;
+}
+
+.ic-land-title h1 {
+  font-family: var(--serif);
+  font-size: 64px;
+  line-height: 1.16;
+  margin: 8px 0 0;
+  font-weight: 600;
+  letter-spacing: 1px;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.ic-land-title .ic-tmeta {
+  margin-top: 10px;
+  font-size: 24px;
+  color: var(--soft);
+}
+
+.ic-bento .tile-title {
+  grid-area: title;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.ic-bento .tile-title h1 {
+  font-family: var(--serif);
+  font-size: 56px;
+  line-height: 1.22;
+  font-weight: 600;
+  margin: 14px 0 0;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.ic-bento .tile-stats {
+  grid-area: stats;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  align-content: center;
+}
+
+.ic-bento .tile-desc {
+  grid-area: desc;
+}
+
+.ic-bento .tile-author {
+  grid-area: author;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.ic-bento .tile-author .au-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* B站合并区块：标题+简介一块，作者+二维码一块 */
+.ic-bento .tile-title.merged {
+  justify-content: flex-start;
+}
+
+.ic-bento .tile-title.merged .ic-sec {
+  margin-top: 18px;
+}
+
+.ic-bento .tile-author.merged .au-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+}
+
+.ic-bento .tile-author.merged .ic-qr {
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ic-bento .bt.merge-td.merge-aq {
+  grid-template-areas:
+    "cover cover cover cover"
+    "title title stats stats"
+    "title title author author";
+}
+
+/* 只有作者+二维码合并（抖音有二维码时） */
+.ic-bento .bt.merge-aq:not(.merge-td) {
+  grid-template-areas:
+    "cover cover cover cover"
+    "title title stats stats"
+    "desc desc author author";
+}
+
+/* 数据两排时中间的分割线 */
+.ic-bento .ic-stat-divider {
+  grid-column: 1 / -1;
+  height: 1px;
+  background: var(--line);
+  opacity: 0.65;
+}
+
+.ic-bento .tile-qr {
+  grid-area: qr;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

@@ -1,0 +1,99 @@
+{{extend defaultLayout}} {{block 'css'}}
+<script src="{{_res_path}}template/extend/js/qrcode.min.js"></script>
+<link rel="stylesheet" type="text/css" href="{{_res_path}}template/infoCard/css/infoCard.css" />
+{{/block}} {{block 'main'}}
+<div class="ic ic-poster{{if tone.cover}} is-{{tone.orientation}}{{/if}}{{if card.article}} is-article{{/if}}" style="{{tone.style}}">
+  <div class="ic-shell">
+  <header class="ic-brandbar">
+    <img class="ic-brandbar-avatar" src="{{card.avatar || _res_path + 'template/infoCard/images/bot-avatar.png'}}" alt="" />
+    <div class="ic-brandbar-text">
+      <div class="ic-brandbar-name">卡提希娅</div>
+      {{if card.characterLine}}<div class="ic-brandbar-line">——“{{card.characterLine}}”</div>{{/if}}
+    </div>
+  </header>
+  <section class="ic-hero{{if !tone.cover}} is-plain{{/if}}">
+    {{if tone.cover}}
+    {{if tone.orientation === 'portrait'}}<img class="ic-hero-blur" src="{{tone.cover}}" alt="" />{{/if}}
+    <img class="ic-hero-img" src="{{tone.cover}}" alt="封面" />
+    {{/if}}
+    {{if card.danmaku && card.danmaku.length}}
+    <div class="ic-danmaku">{{each card.danmaku item index}}<span style="top:{{index * 5 + 4}}%;left:{{(index * 29) % 65 + 3}}%">{{item.content}}</span>{{/each}}</div>
+    {{/if}}
+    <div class="ic-title">
+      <div class="ic-kicker">{{card.kicker}}</div>
+      {{if card.title}}<h1{{if card.titleSize}} style="font-size:{{card.titleSize}}px"{{/if}}>{{card.title}}</h1>{{/if}}
+      {{if card.titleMeta && card.titleMeta.length}}
+      <div class="ic-tmeta">{{each card.titleMeta item}}<span>{{item}}</span> {{/each}}</div>
+      {{/if}}
+    </div>
+  </section>
+
+  <main class="ic-main">
+    <div class="ic-body">
+      {{if card.desc}}
+      {{if card.descHtml}}<div class="ic-desc">{{@card.desc}}</div>{{else}}<p class="ic-desc">{{card.desc}}</p>{{/if}}
+      {{/if}}
+      {{if card.stats && card.stats.length}}<div class="ic-substats">{{each card.stats item}}{{if item.secondary}}<span class="ic-substat">{{item.label}}<b>{{item.value}}</b></span> {{/if}}{{/each}}</div>{{/if}}
+      {{if card.hashtags && card.hashtags.length}}
+      <div class="ic-hashtags">{{each card.hashtags tag}}<span class="ic-tag">#{{tag}}</span> {{/each}}</div>
+      {{/if}}
+      {{if card.hint}}<div class="ic-hint{{if card.hint.tone === 'muted'}} is-muted{{/if}}">{{card.hint.text}}</div>{{/if}}
+    </div>
+
+    <div class="ic-data">
+      {{if card.stats && card.stats.length}}
+      <section class="ic-stats">
+        {{each card.stats item}}{{if !item.secondary}}<div class="ic-stat"><b>{{item.value}}</b><span>{{item.label}}</span></div>{{/if}}{{/each}}
+      </section>
+      {{/if}}
+      {{if card.music}}
+      <div class="ic-music">
+        {{if card.music.cover}}<img src="{{card.music.cover}}" alt="" />{{/if}}
+        <div>
+          <div class="mt">♪ {{card.music.title}}</div>
+          <div class="ma">{{card.music.author}}</div>
+        </div>
+      </div>
+      {{/if}}
+    </div>
+
+    <div class="ic-foot">
+      {{if card.author && card.author.name}}
+      <div class="ic-owner">
+        {{if card.author.avatar}}<img src="{{card.author.avatar}}" alt="" />{{/if}}
+        <div>
+          <div class="on">{{card.author.name}}</div>
+          {{if card.author.id}}<div class="oi">{{card.author.id}}</div>{{/if}}
+          {{if card.author.extra && card.author.extra.length}}
+          <div class="oex">{{each card.author.extra item}}<span>{{item.label}}<b>{{item.value}}</b></span>{{/each}}</div>
+          {{/if}}
+        </div>
+      </div>
+      {{/if}}
+      {{if card.qr}}
+      <div class="ic-qr">
+        <div class="code"><div id="ic-qr" data-url="{{card.qr}}"></div></div>
+        <span>{{card.qrLabel}}</span>
+      </div>
+      {{/if}}
+    </div>
+    {{if card.brand || card.brandQuote}}
+    <div class="ic-brandline{{if !card.brand}} is-quote-only{{/if}}">
+      {{if card.brandQuote}}<span class="ic-quote">{{card.brandQuote}}</span>{{/if}}
+      {{if card.brand}}<span class="ic-brand-mark">{{card.brand}}</span>{{/if}}
+    </div>
+    {{/if}}
+  </main>
+  </div>
+</div>
+{{if card.qr}}
+<script>
+  (function () {
+    var el = document.getElementById('ic-qr')
+    if (!el || typeof QRCode === 'undefined') return
+    var qr = new QRCode(el, { width: 138, height: 138, colorDark: '#202020', colorLight: '#ffffff' })
+    qr.makeCode(el.getAttribute('data-url') || '')
+  })()
+</script>
+{{/if}}
+{{/block}}

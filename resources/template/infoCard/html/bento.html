@@ -1,0 +1,150 @@
+{{extend defaultLayout}} {{block 'css'}}
+<script src="{{_res_path}}template/extend/js/qrcode.min.js"></script>
+<link rel="stylesheet" type="text/css" href="{{_res_path}}template/infoCard/css/infoCard.css" />
+{{if tone.cardWidth}}<style>
+  body.light-mode .container,
+  body.dark-mode .container { width: {{tone.cardWidth}}px; }
+</style>{{/if}}
+{{/block}} {{block 'main'}}
+<div class="ic ic-bento is-{{tone.orientation}}{{if card.article}} is-article{{/if}}" style="{{tone.style}}">
+  <header class="ic-brandbar{{if tone.orientation === 'portrait'}} is-split{{/if}}">
+    <div class="ic-brandbar-id">
+      <img class="ic-brandbar-avatar" src="{{card.avatar || _res_path + 'template/infoCard/images/bot-avatar.png'}}" alt="" />
+      <div class="ic-brandbar-text">
+        <div class="ic-brandbar-name">卡提希娅</div>
+        {{if card.characterLine}}<div class="ic-brandbar-line">——“{{card.characterLine}}”</div>{{/if}}
+      </div>
+    </div>
+    {{if tone.orientation === 'portrait'}}<div class="ic-brandbar-kicker">{{card.kicker}}</div>{{/if}}
+  </header>
+  <div class="bento-body{{if !tone.cover}} no-cover{{/if}}">
+    {{if tone.cover}}
+    <div class="bento-cover">
+      {{if tone.orientation === 'landscape'}}<img class="ic-cover-blur" src="{{tone.cover}}" alt="" />{{/if}}
+      <img class="ic-cover-img" src="{{tone.cover}}" alt="封面" />
+      {{if card.danmaku && card.danmaku.length}}
+      <div class="ic-danmaku">{{each card.danmaku item index}}<span style="top:{{index * 6 + 5}}%;left:{{(index * 31) % 58 + 4}}%">{{item.content}}</span>{{/each}}</div>
+      {{/if}}
+    </div>
+    {{/if}}
+
+    <main class="ic-main bento-main{{if card.brand}} has-brand{{/if}}">
+      <div class="ic-land-title">
+        <div class="ic-kicker">{{card.kicker}}</div>
+        {{if card.title}}<h1{{if card.titleSize}} style="font-size:{{card.titleSize}}px"{{/if}}>{{card.title}}</h1>{{/if}}
+        {{if card.titleMeta && card.titleMeta.length}}
+        <div class="ic-tmeta">{{each card.titleMeta item}}<span>{{item}}</span> {{/each}}</div>
+        {{/if}}
+      </div>
+
+      <div class="ic-body">
+        {{if card.desc}}
+        {{if card.descHtml}}<div class="ic-desc">{{@card.desc}}</div>{{else}}<p class="ic-desc">{{card.desc}}</p>{{/if}}
+        {{/if}}
+        {{if card.stats && card.stats.length}}<div class="ic-substats">{{each card.stats item}}{{if item.secondary}}<span class="ic-substat">{{item.label}}<b>{{item.value}}</b></span> {{/if}}{{/each}}</div>{{/if}}
+        {{if card.hashtags && card.hashtags.length}}
+        <div class="ic-hashtags">{{each card.hashtags tag}}<span class="ic-tag">#{{tag}}</span> {{/each}}</div>
+        {{/if}}
+        {{if card.hint}}<div class="ic-hint{{if card.hint.tone === 'muted'}} is-muted{{/if}}">{{card.hint.text}}</div>{{/if}}
+      </div>
+
+      {{if (card.stats && card.stats.length) || card.music}}
+      <div class="ic-data">
+        {{if card.stats && card.stats.length}}
+        <section class="ic-stats">
+          {{each card.stats item}}{{if !item.secondary}}<div class="ic-stat"><b>{{item.value}}</b><span>{{item.label}}</span></div>{{/if}}{{/each}}
+        </section>
+        {{/if}}
+        {{if card.music}}
+        <div class="ic-music">
+          {{if card.music.cover}}<img src="{{card.music.cover}}" alt="" />{{/if}}
+          <div>
+            <div class="mt">♪ {{card.music.title}}</div>
+            <div class="ma">{{card.music.author}}</div>
+          </div>
+        </div>
+        {{/if}}
+      </div>
+      {{/if}}
+
+      {{if (card.author && card.author.name) || card.qr}}
+      <div class="ic-foot">
+        {{if card.author && card.author.name}}
+        <div class="ic-owner">
+          {{if card.author.avatar}}<img src="{{card.author.avatar}}" alt="" />{{/if}}
+          <div>
+            <div class="on">{{card.author.name}}</div>
+            {{if card.author.id}}<div class="oi">{{card.author.id}}</div>{{/if}}
+            {{if card.author.extra && card.author.extra.length}}
+            <div class="oex">{{each card.author.extra item}}<span>{{item.label}}<b>{{item.value}}</b></span>{{/each}}</div>
+            {{/if}}
+          </div>
+        </div>
+        {{/if}}
+        {{if card.qr}}
+        <div class="ic-qr">
+          <div class="code"><div id="ic-qr" data-url="{{card.qr}}"></div></div>
+          <span>{{card.qrLabel}}</span>
+        </div>
+        {{/if}}
+      </div>
+      {{/if}}
+      {{if card.brand || card.brandQuote}}
+      <div class="ic-brandline{{if !card.brand}} is-quote-only{{/if}}">
+        {{if card.brandQuote}}<span class="ic-quote">{{card.brandQuote}}</span>{{/if}}
+        {{if card.brand}}<span class="ic-brand-mark">{{card.brand}}</span>{{/if}}
+      </div>
+      {{/if}}
+    </main>
+  </div>
+</div>
+{{if tone.orientation === 'portrait'}}
+<script>
+  (function () {
+    var root = document.querySelector('.ic-bento.is-portrait')
+    if (!root) return
+    var main = root.querySelector('.bento-main')
+    var cover = root.querySelector('.bento-cover')
+    var data = main && main.querySelector('.ic-data')
+    var foot = main && main.querySelector('.ic-foot')
+    if (!main || !cover || (!data && !foot)) return
+    var update = function () {
+      var hasData = data && data.children.length > 0
+      var hasFoot = foot && foot.children.length > 0
+      root.classList.remove('is-data-beside')
+      root.classList.remove('is-foot-beside')
+      if (!hasData && !hasFoot) return
+      var base = main.getBoundingClientRect().top
+      var coverBottom = cover.getBoundingClientRect().bottom - base
+      // 数据块与作者块分别测量：先按最终“右侧栏宽度”量，避免全宽测量偏矮
+      var dataBeside = false
+      if (hasData) {
+        root.classList.add('is-data-beside')
+        // 数据块底部只要低于封面底部，就整体换到封面下方
+        dataBeside = data.getBoundingClientRect().bottom - base <= coverBottom + 1
+        if (!dataBeside) root.classList.remove('is-data-beside')
+      }
+      if (!hasFoot) return
+      if (hasData && !dataBeside) return
+      root.classList.add('is-foot-beside')
+      if (foot.getBoundingClientRect().bottom - base > coverBottom + 1) {
+        root.classList.remove('is-foot-beside')
+      }
+    }
+    update()
+    window.addEventListener('load', update)
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(update)
+  })()
+</script>
+{{/if}}
+{{if card.qr}}
+<script>
+  (function () {
+    var el = document.getElementById('ic-qr')
+    if (!el || typeof QRCode === 'undefined') return
+    var qr = new QRCode(el, { width: 138, height: 138, colorDark: '#202020', colorLight: '#ffffff' })
+    qr.makeCode(el.getAttribute('data-url') || '')
+  })()
+</script>
+{{/if}}
+{{/block}}

@@ -28,8 +28,8 @@ groupfilevalue: 100
 # 网络图片发送方式，可选值：url / file / base64
 imageSendMode: url
 
-# 多线程下载开关，开启后对支持 Range 的大文件使用分片并发下载
-downloadMultiThread: false
+# 多线程下载开关，开启后对支持 Range 的大文件使用分片并发下载（不支持/校验失败的 CDN 会自动回退单线程）
+downloadMultiThread: true
 
 # 多线程下载并发数，建议 2-8，数值过高可能触发服务器限流
 downloadConcurrency: 4

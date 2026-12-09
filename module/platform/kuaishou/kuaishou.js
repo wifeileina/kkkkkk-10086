@@ -69,7 +69,8 @@ export default class KuaiShou extends Base {
       return { type: 'kuaishou_tier_selection', photoId: videoDetail.photo?.id, tiers: selectable, tierMessageId: tierMsg?.message_id }
     }
 
-    ;Config.app.parseTip && await this.e.reply('检测到快手链接，开始解析')
+    // 解析提示不阻塞主流程：发送提示与接口请求并行
+    ;Config.app.parseTip && this.e.reply('检测到快手链接，开始解析')
     // 指定档位下载时使用所选码流，否则用默认地址
     const video_url = this.tierUrl || videoDetail.photo.photoUrl
     // 文件名末尾的清晰度：按地址匹配已解析的码流，拿不到分辨率时留空

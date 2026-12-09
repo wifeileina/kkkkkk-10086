@@ -1496,7 +1496,8 @@ const ROW_GROUPS = [
   ['advanced.tierOverLimitPermission', 'advanced.tierOverLimitDisplay'], // 超限档位权限 + 显示方式
   ['advanced.fileServeBaseEnabled', 'advanced.fileServeBaseUrl'], // 自定义文件服务地址 + 基址
   ['advanced.fileSendMode', ['advanced.fileSendArchive', 'advanced.fileSendArchiveMinCount']], // 内容发送方式 +（压缩包开关、触发数量）
-  ['douyin.parseConcurrency', 'upload.downloadConcurrency'] // 平台解析并发 + 下载分片并发
+  ['douyin.parseConcurrency', 'bilibili.parseConcurrency', 'kuaishou.parseConcurrency', 'xiaohongshu.parseConcurrency'], // 各平台解析并发
+  ['advanced.livePhotoConcurrency', 'upload.downloadConcurrency'] // 多任务实况 + 下载分片并发
 ]
 
 const GROUP_OF = new Map()

@@ -3,6 +3,7 @@ import { cleanOldDynamicCache, douyinDB } from '../../db/index.js'
 import { getDouyinID, douyinProcessVideos } from './index.js'
 import { buildLivePhotoMessages, buildLivePhotoTipMessage } from '../common/livePhoto.js'
 import { getDouyinWorkCoverUrl, isDouyinArticle, isDouyinImage, isDouyinVideo } from './workType.js'
+import { getDouyinMusicUrl, getDouyinLiveVideoUrl } from './utils.js'
 
 /**
  * @typedef {import('@ikenxuan/amagi').ApiResponse} ApiResponse
@@ -73,21 +74,6 @@ const normalizePushTypes = (pushTypes) => {
     if (VALID_DOUYIN_PUSH_TYPES.includes(type) && !result.includes(type)) result.push(type)
   }
   return result.length > 0 ? result : [...DEFAULT_DOUYIN_PUSH_TYPES]
-}
-
-const getDouyinMusicUrl = (music) => {
-  if (!music) return ''
-  if (music.play_url?.uri) return music.play_url.uri
-  try {
-    return JSON.parse(music.extra || '{}')?.original_song_url || ''
-  } catch {
-    return ''
-  }
-}
-
-const getDouyinLiveVideoUrl = (imageItem) => {
-  const uri = imageItem?.video?.play_addr_h264?.uri || imageItem?.video?.play_addr?.uri
-  return uri ? `https://aweme.snssdk.com/aweme/v1/play/?video_id=${uri}&ratio=1080p&line=0` : ''
 }
 
 export class DouYinpush extends Base {

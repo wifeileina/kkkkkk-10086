@@ -1,34 +1,7 @@
 import { DouyinMethodToFetcher, douyinFetcher } from '@ikenxuan/amagi'
-import Config from '../../utils/Config.js'
+import { buildPlatformRequestConfig as buildRequestConfig, createNormalizeArgs } from '../../utils/ApiClient.js'
 
-const buildRequestConfig = () => ({
-  timeout: Config.request?.timeout || 15000,
-  headers: {
-    'User-Agent': Config.request?.['User-Agent']
-  },
-  proxy: Config.request?.proxy?.switch
-    ? {
-      host: Config.request.proxy.host,
-      port: Number(Config.request.proxy.port),
-      protocol: Config.request.proxy.protocol,
-      auth: Config.request.proxy.auth
-    }
-    : false
-})
-
-const normalizeArgs = (arg1, arg2) => {
-  if (typeof arg1 === 'string') {
-    return {
-      cookie: arg1,
-      options: arg2 || {}
-    }
-  }
-
-  return {
-    cookie: Config.cookies.douyin || '',
-    options: arg1 || {}
-  }
-}
+const normalizeArgs = createNormalizeArgs('douyin')
 
 /**
  * Compatibility wrapper for the removed amagi v5 `getDouyinData` API.

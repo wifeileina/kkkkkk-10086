@@ -50,10 +50,12 @@ export const wrapWithErrorHandler = (fn, options) => {
     try {
       const result = await fn(event, next)
       if (emojiManager) {
+        // 处理已完成：取消未触发的「处理中」定时器，避免 1.5s 后再补贴 PROCESSING
+        if (processingTimer) clearTimeout(processingTimer)
         // 解析失败（作品不存在/接口无数据/类型不支持等）不贴成功表情，改贴哭泣；
         // 规则限制（体积超限等）不算失败，仍按成功处理
         const failed = isParseFailed(event)
-        if (failed) logger.info(`[${options.businessName}] 解析失败，贴失败表情${event?._xkParseFailedReason ? `：${event._xkParseFailedReason}` : ''}`)
+        if (failed) logger.info(`[${options.businessName}] 解析失败，贴失败表情${event?._xkParseFailedReason ? `：${event?._xkParseFailedReason}` : ''}`)
         successTimer = setTimeout(() => {
           emojiManager.replace('PROCESSING', failed ? 'ERROR' : 'SUCCESS').catch(() => {})
         }, 1500)

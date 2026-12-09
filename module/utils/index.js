@@ -15,7 +15,8 @@ export * from './FileSend.js'
 export * from './CacheManager.js'
 export * from './ImageHelper.js'
 export * from './EmojiReaction.js'
-export { makeForwardMsg, makeForwardMsgBatched, MAX_FORWARD_NODES, MAX_FORWARD_MESSAGES, MAX_FORWARD_BYTES } from './ForwardMsg.js'
+export * from './InfoCard.js'
+export { makeForwardMsg, makeForwardMsgBatched, buildForwardTitle, MAX_FORWARD_NODES, MAX_FORWARD_MESSAGES, MAX_FORWARD_BYTES } from './ForwardMsg.js'
 export * from './ErrorHandler/index.js'
 
 // ==================== 基础类 ====================

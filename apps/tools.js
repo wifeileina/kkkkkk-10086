@@ -3,7 +3,7 @@ import { Bilibili, getBilibiliID } from '../module/platform/bilibili/index.js'
 import { DouYin, getDouyinID } from '../module/platform/douyin/index.js'
 import { Xiaohongshu, getXiaohongshuID } from '../module/platform/xiaohongshu/index.js'
 import { Config, Common, UploadRecord, wrapWithErrorHandler, downloadVideo, baseHeaders, hasPermission, permissionLabel, isCommandParse, runWithFileSendMode, TIER_SELECTION_TIMEOUT_SECONDS } from '../module/utils/index.js'
-import { arbitrationShouldParse, markParseFailed } from '../module/utils/EmojiReaction.js'
+import { markParseFailed } from '../module/utils/EmojiReaction.js'
 import { douyinParseQueue, bilibiliParseQueue, kuaishouParseQueue, xiaohongshuParseQueue } from '../module/utils/ConcurrencyQueue.js'
 import { getStatisticsDB } from '../module/db/index.js'
 import { getDouyinData } from '../module/platform/douyin/api.js'
@@ -12,6 +12,8 @@ import { getDouyinData } from '../module/platform/douyin/api.js'
 const user = {}
 const douyinSelections = new Map()
 const tierSelections = new Map()
+// 进行中的解析任务：同一群/私聊的同一条链接复用同一个 Promise，避免重复请求与重复发送
+const inflightParses = new Map()
 
 // 档位命令：#前缀可选，支持 xk解析档位 / xk档位解析 / 解析档位 / 档位解析 / xk档位
 const TIER_COMMAND_REG = /^#?(?:xk解析档位|xk档位解析|解析档位|档位解析|xk档位)/
@@ -337,16 +339,37 @@ export class kkkTools extends plugin {
     const config = findPlatformConfig(e.msg)
     if (!config) return false
 
-    const shouldParse = await arbitrationShouldParse(e)
-    if (!shouldParse) {
-      logger.info(`[仲裁] 该消息已被其他机器人抢占，跳过 ${config.handler} 解析`)
-      return true
+    // 与上游实现一致：不再用表情「占坑 + 等待窗口」做跨机器人仲裁，表情只作为处理状态提示。
+    // 同一作用域内正在解析的同一作品直接复用任务，避免重复请求和重复发送。
+    const link = extractBatchLinks(e.msg)[0]
+    // 没有链接时（如引用消息 + 指令）不参与去重，避免不同作品被当成同一目标
+    const target = link || `event:${e.message_id || e.messageId || Math.random().toString(36).slice(2)}`
+    // 不同适配器的群字段不一致；取不到群号时退化为「按消息唯一」，宁可不去重也不能跨群误合并
+    const groupId = e.group_id ?? e.groupId ?? e.group?.group_id ?? e.group?.id ?? e.channel_id ?? e.guild_id
+    const hasGroupId = groupId !== undefined && groupId !== null && String(groupId).trim() !== ''
+    const scope = hasGroupId
+      ? `group:${groupId}`
+      : (e.isGroup || e.message_type === 'group'
+        ? `group-event:${e.message_id || e.messageId || Math.random().toString(36).slice(2)}`
+        : `private:${e.user_id || e.sender?.user_id || ''}`)
+    const fingerprint = `${config.handler}:${scope}:${target}`
+    const pending = inflightParses.get(fingerprint)
+    if (pending) {
+      logger.info(`[解析去重] 相同作品正在解析，复用当前任务: ${fingerprint}`)
+      return await pending
     }
 
-    // 「文件解析」指令只对本次解析覆盖发送模式；其余情况沿用全局设置
-    if (e._xkFileCommand) await runWithFileSendMode('all', () => this[config.handler](e))
-    else await this[config.handler](e)
-    return true
+    const task = (async () => {
+      // 「文件解析」指令只对本次解析覆盖发送模式；其余情况沿用全局设置
+      if (e._xkFileCommand) return await runWithFileSendMode('all', () => this[config.handler](e))
+      return await this[config.handler](e)
+    })()
+    inflightParses.set(fingerprint, task)
+    try {
+      return await task
+    } finally {
+      if (inflightParses.get(fingerprint) === task) inflightParses.delete(fingerprint)
+    }
   }
 
   /** 私聊解析开关关闭时拦截私聊解析入口；群聊返回 false */

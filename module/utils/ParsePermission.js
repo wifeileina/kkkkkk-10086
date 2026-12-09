@@ -154,6 +154,18 @@ export const canSelectOverLimitTier = (event) =>
   tierOverLimitDisplayMode() === 'open' || hasPermission(event, tierOverLimitPermissionLevel())
 
 /**
+ * 平台自动画质使用的体积上限（MB）。配置缺失或非正数时回退到 fallback。
+ * 与 getTierSizeLimitBytes 不同：此函数不受「发送上限」开关影响，仅用于选档与提示。
+ * @param {'douyin'|'bilibili'|'kuaishou'|'xiaohongshu'} platform
+ * @param {number} [fallback=50]
+ * @returns {number}
+ */
+export const getAutoSizeLimitMb = (platform, fallback = 50) => {
+  const mb = Number(Config?.[platform]?.maxAutoVideoSize)
+  return Number.isFinite(mb) && mb > 0 ? mb : fallback
+}
+
+/**
  * 平台体积上限（字节）；返回 0 表示不限制。
  * @param {'douyin'|'bilibili'|'kuaishou'|'xiaohongshu'} platform
  * @returns {number}

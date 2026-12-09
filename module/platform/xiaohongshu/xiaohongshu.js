@@ -5,20 +5,28 @@ import { Render } from '../../utils/Render.js'
 import Config from '../../utils/Config.js'
 import Common from '../../utils/Common.js'
 import { processImageUrl } from '../../utils/ImageHelper.js'
-import { makeForwardMsgBatched } from '../../utils/ForwardMsg.js'
+import { makeForwardMsgBatched, buildForwardTitle } from '../../utils/ForwardMsg.js'
 import { markParseFailed, markParseLimited } from '../../utils/EmojiReaction.js'
-import { canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, overLimitTipSuffix, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, getTierSizeLimitBytes, buildTierMessage } from '../../utils/ParsePermission.js'
+import { pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analyzeCoverTone, buildSizeHint, fitTitleFor, pickInfoQuote, pickInfoCardAvatar, pickCartethyiaLine } from '../../utils/InfoCard.js'
+import { canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, overLimitTipSuffix, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage } from '../../utils/ParsePermission.js'
 import { buildLivePhotoMessages, buildLivePhotoTipMessage, pickXiaohongshuImageUrl } from './livePhoto.js'
 import { buildXiaohongshuEmojiList, buildXiaohongshuText } from './comments.js'
 import { isImageFileSendMode, buildMediaName, sendMediaFiles, buildQualityLabel } from '../../utils/FileSend.js'
 import { xiaohongshuSign, createBoundXiaohongshuFetcher } from '@ikenxuan/amagi'
 
-// 无用户 Cookie 时自动生成小红书游客会话（含 web_session），等效于未登录抓取的 CK
-let guestCookieCache = null
+// 无用户 Cookie 时自动生成小红书游客会话（含 web_session），等效于未登录抓取的 CK。
+// 缓存进行中的 Promise 而不是结果：并发首次解析只生成一次会话，失败后清空以便下次重试。
+let guestCookiePromise = null
 const resolveXiaohongshuCookie = async () => {
   if (Config.cookies.xiaohongshu) return Config.cookies.xiaohongshu
-  if (!guestCookieCache) guestCookieCache = await xiaohongshuSign.createGuestCookie({ timeout: 15000 })
-  return guestCookieCache
+  if (!guestCookiePromise) {
+    guestCookiePromise = xiaohongshuSign.createGuestCookie({ timeout: 15000 })
+      .catch((error) => {
+        guestCookiePromise = null
+        throw error
+      })
+  }
+  return await guestCookiePromise
 }
 
 const buildShareUrl = (data) => `https://www.xiaohongshu.com/discovery/item/${data.note_id}${data.xsec_token ? `?xsec_token=${data.xsec_token}` : ''}`
@@ -51,12 +59,7 @@ const buildXiaohongshuNameParts = (card = {}, emojiData = []) => {
 }
 
 /** 构造图文转发标题：@作者 描述 #标签，与抖音图文的转发标题格式保持一致。 */
-const buildXiaohongshuForwardTitle = (card = {}, emojiData = []) => {
-  const { author, description, tags } = buildXiaohongshuNameParts(card, emojiData)
-  return [`@${author || '未知用户'}`, description, tags.map((tag) => `#${tag}`).join(' ')]
-    .filter(Boolean)
-    .join(' ')
-}
+const buildXiaohongshuForwardTitle = (card = {}, emojiData = []) => buildForwardTitle(buildXiaohongshuNameParts(card, emojiData))
 
 const getNoteCard = (noteResponse) => noteResponse?.data?.data?.items?.[0]?.note_card
 
@@ -205,16 +208,23 @@ const buildXiaohongshuTierList = (card) => {
   return tiers.sort((a, b) => a.size - b.size)
 }
 
+/** 选档结果：携带本次选择的体积状态，避免用模块级变量在并发解析间串扰 */
+const buildSelection = (stream, state = {}) => ({
+  stream: stream || null,
+  sizeExceeded: false,
+  limitMb: 0,
+  exceedBytes: 0,
+  volumeAdjusted: false,
+  setSizeMb: 0,
+  ...state
+})
+
 /** 指定档位下载时按地址定位码流；否则按配置挑选 */
 const pickXiaohongshuStream = (card, tierUrl, e) => {
   if (tierUrl) {
     const matched = collectVideoStreams(card?.video?.media?.stream).find((stream) => getStreamUrl(stream) === tierUrl)
-    if (matched) {
-      // 用户显式指定档位：不再按体积上限拦截
-      xhsSizeExceeded = false
-      xhsExceedBytes = 0
-      return matched
-    }
+    // 用户显式指定档位：不再按体积上限拦截
+    if (matched) return buildSelection(matched)
   }
   return selectVideoStream(card?.video?.media?.stream, canBypassSizeLimit(e))
 }
@@ -231,19 +241,10 @@ const getVideoUrl = (card, stream) =>
   card?.video?.rawUrl ||
   ''
 
-// 小红书体积上限（适配模式）状态：记录是否所有清晰度均超限、限制值与用于展示的超限体积
-let xhsSizeExceeded = false
-let xhsSizeLimitMb = 0
-let xhsExceedBytes = 0
-// 体积上限下探：具体档位体积超限时已自动下调档位
-let xhsVolumeAdjusted = false
-// 设定档位的体积（MB），供信息图显示“实际解析体积 设定档位体积/限制体积”
-let xhsSetSizeMb = 0
-
 const selectVideoStream = (streamData, bypass = false) => {
   // 无 size 字段时按编解码优先级顺序保留原始顺序，避免已按码流大小降序排序
   let streams = collectVideoStreams(streamData)
-  if (!streams.length) return null
+  if (!streams.length) return buildSelection(null)
 
   // 存在 size 字段才按分辨率大小降序，否则维持原顺序（H.265 分组优先）
   if (streams.some(s => s.size != null)) {
@@ -257,29 +258,30 @@ const selectVideoStream = (streamData, bypass = false) => {
     // 优先选择 hdr_type 非 0 的 HDR 码流（已按大小降序），无 HDR 码流时回退普通码流
     const hdrStreams = streams.filter(stream => stream.hdr_type || stream.hdrType)
     const pool = hdrStreams.length ? hdrStreams : streams
-    return pool[0]
+    return buildSelection(pool[0])
   }
 
   if (quality === 'adapt') {
     // 自动画质：始终按「发送上限」向下选择档位（关闭后仅取消拦截，选择逻辑不变）
-    xhsSizeLimitMb = Config.xiaohongshu.maxAutoVideoSize || 50
-    const limit = xhsSizeLimitMb * 1024 * 1024
+    const limitMb = getAutoSizeLimitMb('xiaohongshu', 50)
+    const limit = limitMb * 1024 * 1024
     const sized = streams.filter(s => s.size != null)
     if (sized.length) {
       const fit = sized.filter(s => (s.size || 0) <= limit)
       if (fit.length) {
-        xhsSizeExceeded = false
-        xhsExceedBytes = 0
         // streams 已按体积降序：取不超过上限的最大档
-        return fit[0]
+        return buildSelection(fit[0], { limitMb })
       }
       // 全部档位超限：仍下探到最小档，是否拦截由「发送上限」开关决定
       const smallest = sized.reduce((a, b) => ((a.size || 0) < (b.size || 0) ? a : b))
-      xhsSizeExceeded = Config.xiaohongshu.limitVideoSize !== false
-      xhsExceedBytes = smallest?.size || 0
-      return xhsSizeExceeded ? (bypass ? streams[0] : null) : smallest
+      const sizeExceeded = Config.xiaohongshu.limitVideoSize !== false
+      return buildSelection(sizeExceeded ? (bypass ? streams[0] : null) : smallest, {
+        limitMb,
+        sizeExceeded,
+        exceedBytes: smallest?.size || 0
+      })
     }
-    return streams[0]
+    return buildSelection(streams[0], { limitMb })
   }
 
   const targetIndex = qualityPriority.indexOf(quality)
@@ -289,13 +291,13 @@ const selectVideoStream = (streamData, bypass = false) => {
 
   for (const item of fallbackOrder) {
     const stream = streams.find(stream => getQualityLevel(stream) === item)
-    if (stream) return stream
+    if (stream) return buildSelection(stream)
   }
 
   // 体积上限下探：设置具体档位时，若该档位体积超过 maxAutoVideoSize 则自动下调到能发出的档位
   if (Config.xiaohongshu.limitVideoSize !== false && quality !== 'hdr') {
-    xhsSizeLimitMb = Config.xiaohongshu.maxAutoVideoSize || 50
-    const vpLimit = xhsSizeLimitMb * 1024 * 1024
+    const limitMb = getAutoSizeLimitMb('xiaohongshu', 50)
+    const vpLimit = limitMb * 1024 * 1024
     const sized = streams.filter(s => s.size != null)
     if (sized.length) {
       const chosen = streams.find(stream => getQualityLevel(stream) === quality) || streams[0]
@@ -305,16 +307,16 @@ const selectVideoStream = (streamData, bypass = false) => {
         const pick = fit.length
           ? fit.reduce((a, b) => ((b.size || 0) > (a.size || 0) ? b : a))
           : sized.reduce((a, b) => ((b.size || 0) < (a.size || 0) ? b : a))
-        xhsVolumeAdjusted = true
-        xhsSetSizeMb = chosenBytes / (1024 * 1024)
-        xhsSizeExceeded = false
-        xhsExceedBytes = 0
-        return pick
+        return buildSelection(pick, {
+          limitMb,
+          volumeAdjusted: true,
+          setSizeMb: chosenBytes / (1024 * 1024)
+        })
       }
     }
   }
 
-  return streams[0]
+  return buildSelection(streams[0])
 }
 
 const formatTime = (timestamp) => {
@@ -476,48 +478,76 @@ export class Xiaohongshu extends Base {
       const image_url = pickXiaohongshuImageUrl(card.image_list?.[0]) || card.video?.image?.url_default || card.video?.cover?.url_default || ''
       // 视频笔记附带分辨率/编码/HDR：全部取自上屏码流
       let video = null
-      let currentVideoBytes = 0
-      xhsVolumeAdjusted = false
-      xhsSetSizeMb = 0
       if (card?.video) {
-        const stream = pickXiaohongshuStream(card, this.tierUrl, this.e)
-        currentVideoBytes = stream?.size || 0
+        const selection = pickXiaohongshuStream(card, this.tierUrl, this.e)
+        const stream = selection.stream
         const codecMap = { EF5: 'H.265', EF4: 'H.264', EF6: 'H.266', EF7: 'AV1' }
         const rawCodec = stream?.video_codec || ''
-        const dispSizeBytes = stream?.size || (xhsSizeExceeded ? xhsExceedBytes : 0)
+        const dispSizeBytes = stream?.size || (selection.sizeExceeded ? selection.exceedBytes : 0)
         video = {
           width: stream?.width || 0,
           height: stream?.height || 0,
           encoding: rawCodec ? (codecMap[rawCodec] || rawCodec) : '',
           hdr: hdrTypeLabel(resolveHdrType(stream, card)),
           size: dispSizeBytes ? (dispSizeBytes / 1048576).toFixed(2) : '',
-          sizeExceeded: xhsSizeExceeded,
-          sizeLimit: xhsSizeLimitMb,
-          sizeSet: xhsSetSizeMb ? xhsSetSizeMb.toFixed(2) : '',
-          volumeAdjusted: xhsVolumeAdjusted,
+          sizeExceeded: selection.sizeExceeded,
+          sizeLimit: selection.limitMb,
+          sizeSet: selection.setSizeMb ? selection.setSizeMb.toFixed(2) : '',
+          volumeAdjusted: selection.volumeAdjusted,
           overLimitAllowed: canBypassSizeLimit(this.e),
           overLimitHint: overLimitHintMode(),
           overLimitPermLabel: overLimitPermissionLabel(),
           commandParse: isCommandParse(this.e)
         }
       }
-      const noteInfoImg = await Render('xiaohongshu/noteInfo', {
+      // 三套版式：悬浮 / 环绕 / 瀑流 / 随机；标题卡颜色由封面像素决定
+      const template = pickInfoCardTemplate()
+      const layout = resolveInfoCardLayout(template)
+      const tone = await analyzeCoverTone(image_url)
+      // 环绕 / 瀑流的横竖由版式决定；环绕遇到横封面时整卡横向加宽
+      applyInfoCardLayout(tone, layout)
+      const interact = card.interact_info || {}
+      const noteId = card.note_id || data.note_id
+      const cardModel = {
+        platform: 'xiaohongshu',
+        kicker: 'XIAOHONGSHU · NOTE',
+        brand: '小卡解析 ktxyAria',
+        avatar: pickInfoCardAvatar(),
+        characterLine: pickCartethyiaLine(),
+        brandQuote: await pickInfoQuote(),
         title: card.title || '无标题',
+        titleSize: fitTitleFor(card.title || '无标题', layout.file, layout.orientation || tone.orientation),
         desc: cleanDesc,
+        descHtml: false,
         hashtags,
-        statistics: card.interact_info || {},
-        note_id: card.note_id || data.note_id,
+        titleMeta: [
+          formatTime(card.time),
+          card.ip_location || '',
+          video?.width ? `${video.width}×${video.height}` : '',
+          video?.size !== '' && video?.size !== undefined ? `${video.size}MB` : '',
+          `ID ${noteId}`
+        ].filter(Boolean),
+        stats: [
+          { label: '点赞', value: interact.liked_count || 0 },
+          { label: '评论', value: interact.comment_count || 0 },
+          { label: '收藏', value: interact.collected_count || 0 },
+          { label: '分享', value: interact.share_count || 0 }
+        ],
         author: {
+          name: card.user?.nickname || card.user?.nick_name || '未知用户',
           avatar: card.user?.avatar || card.user?.image || '',
-          nickname: card.user?.nickname || card.user?.nick_name || '未知用户',
-          user_id: card.user?.user_id || card.user?.id || ''
+          id: card.user?.user_id || card.user?.id || '',
+          extra: []
         },
-        image_url,
-        time: formatTime(card.time),
-        ip_location: card.ip_location || '',
-        share_url: buildShareUrl(data),
-        video,
-        })
+        music: null,
+        qr: buildShareUrl(data),
+        qrLabel: '扫码查看原笔记',
+        // 小红书信息图：标题与简介合并、作者与二维码合并
+        mergeTitleDesc: true,
+        mergeAuthorQr: true,
+        hint: buildSizeHint(video)
+      }
+      const noteInfoImg = await Render(`infoCard/${layout.file}`, { card: cardModel, tone, saveId: `infoCard-${template}-xiaohongshu` })
       await this.e.reply(noteInfoImg)
       markInfoGraphicSent(this.e, card.note_id || data.note_id)
     }
@@ -593,7 +623,8 @@ export class Xiaohongshu extends Base {
           await sendMediaFiles(this.e, fileItems)
           if (hasGeneratedLivePhoto) await this.e.reply(await buildLivePhotoTipMessage())
         } else if (imageMessages.length === 1) {
-          await this.e.reply(imageMessages[0])
+          // 只有一张图时，把原本合并转发的标题和图片合成一条消息
+          await this.e.reply([forwardTitle, imageMessages[0]])
         } else if (imageMessages.length > 1) {
           for (const forward of await makeForwardMsgBatched(this.e, imageMessages, forwardTitle, undefined, undefined, { titleOnce: true })) await this.e.reply(forward)
         }
@@ -605,10 +636,11 @@ export class Xiaohongshu extends Base {
     }
 
     if (card.video && sendContent.includes('video')) {
-      const stream = pickXiaohongshuStream(card, this.tierUrl, this.e)
-      if (xhsSizeExceeded && !canBypassSizeLimit(this.e)) {
+      const selection = pickXiaohongshuStream(card, this.tierUrl, this.e)
+      const stream = selection.stream
+      if (selection.sizeExceeded && !canBypassSizeLimit(this.e)) {
         markParseLimited(this.e, '体积超限')
-        await this.e.reply(`解析到的视频所有清晰度均超过 ${xhsSizeLimitMb}MB，已停止下载\n当前体积上限：${xhsSizeLimitMb}MB` + overLimitTipSuffix(), { reply: true })
+        await this.e.reply(`解析到的视频所有清晰度均超过 ${selection.limitMb}MB，已停止下载\n当前体积上限：${selection.limitMb}MB` + overLimitTipSuffix(), { reply: true })
         return true
       }
       const videoUrl = getVideoUrl(card, stream)
@@ -620,6 +652,7 @@ export class Xiaohongshu extends Base {
 
       await downloadVideo(this.e, {
         video_url: videoUrl,
+        fileSizeBytes: stream?.size,
         title: {
           timestampTitle: `tmp_${Date.now()}.mp4`,
           originTitle: `${card.title || '小红书视频'}.mp4`

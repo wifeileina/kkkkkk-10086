@@ -203,9 +203,8 @@ export function init(ctx) {
           emojiReply: app.EmojiReply !== false,
           removeCache: app.removeCache === true,
           cacheRetentionMinutes: app.cacheRetentionMinutes ?? 10,
-          arbitrationEnabled: app.arbitrationEnabled === true,
           manualParseEnabled: advanced.manualParseEnabled === true,
-          parseConcurrency: Config.douyin?.parseConcurrency ?? 1,
+          parseConcurrency: Config.douyin?.parseConcurrency ?? 2,
           downloadConcurrency: Config.upload?.downloadConcurrency ?? 4
         },
         platforms

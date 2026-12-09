@@ -42,6 +42,7 @@ const APP_UPLOAD_KEYS = [
  * @property {boolean} [AppConfig.sendforwardmsg] 发送合并转发消息，可能多用于抖音解析
  * @property {number} [AppConfig.Theme] 评论图、推送图是否使用深色主题 0为根据时间自动切换 1为浅色 2为深色
  * @property {number} [AppConfig.renderScale] 渲染精度，可选值50~200，建议100。设置高精度会提高图片的精细度，过高可能会影响渲染与发送速度
+ * @property {string} [AppConfig.infoCardAvatar] 信息图顶部头像：random 随机使用内置两张；也可填 images 目录下的文件名、绝对路径或 http(s) 链接
  * @property {boolean} [AppConfig.APIServer] 放出API服务（本地部署一个抖音、B站的api服务）
  * @property {number} [AppConfig.APIServerPort] API服务端口
  * @property {boolean} [AppConfig.APIServerMount] API服务是否挂载到框架HTTP服务

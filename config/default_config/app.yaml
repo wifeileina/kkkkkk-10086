@@ -37,6 +37,9 @@ ThemeDarkHour: 18
 # 渲染精度，可选值50~200，建议100。设置高精度会提高图片的精细度，过高可能会影响渲染与发送速度
 renderScale: 100
 
+# 信息图顶部头像：random 随机使用内置两张；也可填 images 目录下的文件名、绝对路径或 http(s) 链接
+infoCardAvatar: random
+
 # 放出API服务（本地部署一个抖音、B站的api服务）
 APIServer: false
 
@@ -54,20 +57,6 @@ RenderWaitTime: 60
 
 # 表情回应，若适配器或对应平台不支持需要关闭
 EmojiReply: true
-
-# 仲裁机制：群内有多个机器人时，仅首个贴上表情的机器人解析，其余检测到抢占表情后自动跳过
-arbitrationEnabled: true
-
-# 仲裁机制：解析前贴到消息上的「第一个表情」，抢占标识。可填 EYES/PROCESSING/SUCCESS/ERROR，或表情ID：
-#   小表情ID如 76(赞)/324(对号)；Unicode 码点如 128064(👀)/128077(👍)（设置时自动带 emoji_type=2）
-arbitrationFirstEmoji: EYES
-
-# 仲裁机制：胜出并开始解析时贴上的「工作中」标签。被抢占时只贴首个表情、不贴此标签，用于表示仲裁生效
-arbitrationWorkingEmoji: PROCESSING
-
-# 仲裁机制：检测的其他表情，消息已存在这些表情时视为被其他机器人抢占，将跳过解析
-arbitrationDetectEmojis:
-  - EYES
 
 # 解析失败表情：解析失败（作品不存在/接口无数据/类型不支持等）时贴出的表情回应
 #   可填 EYES/PROCESSING/SUCCESS/ERROR 语义别名（跨平台自适应），或表情ID：

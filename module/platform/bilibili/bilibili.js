@@ -1,6 +1,7 @@
-import { Base, Render, Config, Networks, mergeFile, Common, baseHeaders, downloadFile, uploadFile, downloadVideo, processImageUrl, makeForwardMsgBatched, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, overLimitTipSuffix, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent } from '../../utils/index.js'
+import { Base, Render, Config, Networks, mergeFile, Common, baseHeaders, downloadFile, uploadFile, downloadVideo, processImageUrl, makeForwardMsgBatched, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, overLimitTipSuffix, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analyzeCoverTone, buildSizeHint, fitTitleFor, pickInfoQuote, pickInfoCardAvatar, pickCartethyiaLine } from '../../utils/index.js'
 import { isImageFileSendMode, buildMediaName, sendMediaFiles, buildQualityLabel } from '../../utils/FileSend.js'
-import { getTierSizeLimitBytes, buildTierMessage } from '../../utils/ParsePermission.js'
+import { getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage } from '../../utils/ParsePermission.js'
+import { tryForwardVideoMessage, rememberVideoMessage } from '../../utils/VideoForward.js'
 import { getCachedData, setCachedData, runSingleFlightData, runSingleFlight } from '../../utils/ResourceCache.js'
 import { bilibiliApiUrls, DynamicType, AdditionalType, wbi_sign } from '@ikenxuan/amagi'
 import { getBilibiliData } from './api.js'
@@ -42,6 +43,89 @@ const buildBiliNameParts = (infoData = {}, fallbackTitle = '') => {
     description: data.title || archive.title || data.desc || modules?.module_dynamic?.desc?.text || fallbackTitle,
     tags: []
   }
+}
+
+/** 补全协议相对地址，保证本地渲染时能加载封面 */
+const normalizeBiliCover = (url) => {
+  const value = String(url || '').trim()
+  if (!value) return ''
+  return value.startsWith('//') ? `https:${value}` : value
+}
+
+/** 从动态/专栏图片列表里取第一张作为封面 */
+const firstBiliImage = (list) => {
+  const first = Array.isArray(list) ? list[0] : list
+  return normalizeBiliCover(first?.image_src || first?.src || first?.url || first?.cover || '')
+}
+
+/** 动态/专栏作者信息转信息图字段 */
+const buildBiliInfoAuthor = (profileData, fallback = {}) => {
+  const data = profileData?.data?.data || {}
+  const card = data.card || {}
+  return {
+    name: card.name || fallback.name || '未知UP主',
+    avatar: card.face || fallback.avatar || '',
+    id: `UID ${card.mid || fallback.mid || ''}`,
+    extra: [
+      { label: '粉丝', value: Common.count(data.follower ?? fallback.follower ?? 0) },
+      { label: '获赞', value: Common.count(data.like_num ?? fallback.like_num ?? 0) }
+    ]
+  }
+}
+
+/**
+ * B站动态/专栏统一走信息图模板，版式横竖由配置决定。
+ * @param {object} input 卡片字段
+ * @returns {Promise<*>}
+ */
+const renderBilibiliInfoCard = async ({
+  cover = '',
+  kicker = 'BILIBILI · DYNAMIC',
+  title = '',
+  desc = '',
+  descHtml = false,
+  titleMeta = [],
+  stats = [],
+  author = null,
+  qr = '',
+  qrLabel = '',
+  hashtags = [],
+  article = false,
+  saveKey = 'dynamic'
+}) => {
+  const template = pickInfoCardTemplate()
+  const layout = resolveInfoCardLayout(template)
+  const coverUrl = normalizeBiliCover(cover)
+  const tone = coverUrl
+    ? await analyzeCoverTone(coverUrl, {
+      Referer: 'https://www.bilibili.com/',
+      Cookie: Config.cookies.bilibili || ''
+    })
+    : { cover: '', style: '', orientation: 'landscape', light: null, dark: null, bandHex: '' }
+  applyInfoCardLayout(tone, layout)
+  const cardTitle = title || 'B站动态'
+  const card = {
+    platform: 'bilibili',
+    kicker,
+    brand: '小卡解析 ktxyAria',
+    avatar: pickInfoCardAvatar(),
+    characterLine: pickCartethyiaLine(),
+    brandQuote: await pickInfoQuote(),
+    title: cardTitle,
+    titleSize: fitTitleFor(cardTitle, layout.file, layout.orientation || tone.orientation),
+    desc,
+    descHtml,
+    hashtags,
+    titleMeta: titleMeta.filter(Boolean),
+    stats: stats.filter(Boolean),
+    author,
+    music: null,
+    qr,
+    qrLabel,
+    article,
+    mergeAuthorQr: true
+  }
+  return Render(`infoCard/${layout.file}`, { card, tone, saveId: `infoCard-${template}-bilibili-${saveKey}` })
 }
 
 export class Bilibili extends Base {
@@ -96,7 +180,8 @@ export class Bilibili extends Base {
         markParseFailed(this.e, '无法识别的B站链接')
         return true
       }
-      !iddata?.Episode && Config.app.parseTip && await this.e.reply('检测到B站链接，开始解析')
+      // 解析提示不阻塞主流程：发送提示与接口请求并行
+      !iddata?.Episode && Config.app.parseTip && this.e.reply('检测到B站链接，开始解析')
       switch (this.Type) {
         case 'one_video': {
           // 同一视频多群转发时复用作品数据，避免重复请求 B 站 API
@@ -251,34 +336,64 @@ export class Bilibili extends Base {
                 }
               }
 
-              await this.e.reply(await Render('bilibili/videoInfo', {
-                video: videoMeta,
-                share_url: 'https://b23.tv/' + infoData.data.data.bvid,
+              const shareUrl = 'https://b23.tv/' + infoData.data.data.bvid
+              // 三套版式：悬浮 / 环绕 / 瀑流 / 随机；标题卡颜色由封面像素决定
+              const template = pickInfoCardTemplate()
+              const layout = resolveInfoCardLayout(template)
+              const tone = await analyzeCoverTone(pic, {
+                Referer: 'https://www.bilibili.com/',
+                Cookie: Config.cookies.bilibili || ''
+              })
+              // 环绕 / 瀑流的横竖由版式决定；环绕遇到横封面时整卡横向加宽
+              applyInfoCardLayout(tone, layout)
+              const card = {
+                platform: 'bilibili',
+                kicker: 'BILIBILI · VIDEO',
+                brand: '小卡解析 ktxyAria',
+                avatar: pickInfoCardAvatar(),
+                characterLine: pickCartethyiaLine(),
+                brandQuote: await pickInfoQuote(),
                 title,
+                titleSize: fitTitleFor(title, layout.file, layout.orientation || tone.orientation),
                 desc: formatBilibiliVideoDescText(infoData.data.data.desc_v2, desc, { useDarkTheme: Common.useDarkTheme() }),
-                stat,
-                stats: {
-                  view: Common.count(stat.view),
-                  danmaku: Common.count(stat.danmaku),
-                  reply: Common.count(stat.reply),
-                  like: Common.count(stat.like),
-                  coin: Common.count(stat.coin),
-                  favorite: Common.count(stat.favorite),
-                  share: Common.count(stat.share)
-                },
-                bvid: infoData.data.data.bvid,
-                ctime: Common.convertTimestampToDateTime(infoData.data.data.ctime),
-                pic,
-                hotDanmaku,
-                owner: {
-                  ...owner,
-                  frame: userProfileData.data.data.card.pendant?.image || '',
+                descHtml: true,
+                hashtags: [],
+                titleMeta: [
+                  Common.convertTimestampToDateTime(infoData.data.data.ctime),
+                  videoMeta?.resolution,
+                  videoMeta?.hdr,
+                  videoMeta?.codec,
+                  videoMeta?.size !== '' && videoMeta?.size !== undefined ? `${videoMeta.size}MB` : '',
+                  infoData.data.data.bvid
+                ].filter(Boolean),
+                stats: [
+                  { label: '点赞', value: stat.like },
+                  { label: '投币', value: stat.coin },
+                  { label: '收藏', value: stat.favorite },
+                  { label: '分享', value: stat.share },
+                  { label: '播放', value: stat.view, secondary: true },
+                  { label: '评论', value: stat.reply, secondary: true },
+                  { label: '弹幕', value: stat.danmaku, secondary: true }
+                ].map(item => ({ ...item, value: Common.count(item.value) })),
+                // B站信息图：标题与简介合并、作者与二维码合并
+                mergeTitleDesc: true,
+                mergeAuthorQr: true,
+                author: {
                   name: userProfileData.data.data.card.name || owner.name,
-                  face: userProfileData.data.data.card.face || owner.face,
-                  fans: Common.count(userProfileData.data.data.follower),
-                  total_favorited: Common.count(userProfileData.data.data.like_num)
+                  avatar: userProfileData.data.data.card.face || owner.face,
+                  id: `UID ${owner.mid}`,
+                  extra: [
+                    { label: '粉丝', value: Common.count(userProfileData.data.data.follower) },
+                    { label: '获赞', value: Common.count(userProfileData.data.data.like_num) }
+                  ]
                 },
-                }))
+                music: null,
+                danmaku: hotDanmaku,
+                qr: shareUrl,
+                qrLabel: '扫码查看原视频',
+                hint: buildSizeHint(videoMeta)
+              }
+              await this.e.reply(await Render(`infoCard/${layout.file}`, { card, tone, saveId: `infoCard-${template}-bilibili` }))
             } else {
               /**
                * @type {Object.<string, any>}
@@ -335,12 +450,18 @@ export class Bilibili extends Base {
             correctList = await bilibiliProcessVideos({
               accept_description: playUrlPayload.accept_description,
               bvid: infoData.data.data.bvid,
-              qn: Config.bilibili.videoQuality
+              qn: Config.bilibili.videoQuality,
+              duration: playUrlPayload.dash?.duration || infoData.data.data.duration,
+              audioBandwidth: playUrlPayload.dash?.audio?.[0]?.bandwidth
             }, simplify, playUrlPayload.dash?.audio?.[0]?.base_url || '')
             playUrlPayload.dash.video = correctList.videoList
             playUrlPayload.accept_description = correctList.accept_description
-            /** 获取第一个视频流的大小 */
-            videoSize = await getvideosize(correctList.videoList[0]?.base_url || '', playUrlPayload.dash?.audio?.[0]?.base_url || '', infoData.data.data.bvid)
+            /** 获取第一个视频流的大小；探测无数据时按码率估算 */
+            videoSize = await getvideosize(correctList.videoList[0]?.base_url || '', playUrlPayload.dash?.audio?.[0]?.base_url || '', infoData.data.data.bvid).catch(() => '0.00')
+            if (!(Number(videoSize) > 0)) {
+              const est = estimateStreamMb(correctList.videoList[0], playUrlPayload.dash?.duration || infoData.data.data.duration, playUrlPayload.dash?.audio?.[0]?.bandwidth)
+              if (est > 0) videoSize = est.toFixed(2)
+            }
             // 关闭「发送上限」时不标记超限，信息卡按正常发送展示
             if (correctList.allExceed && Config.bilibili.limitVideoSize !== false) videoMeta.sizeExceeded = true
             if (correctList.volAdjusted) videoMeta.volAdjusted = true
@@ -353,7 +474,26 @@ export class Bilibili extends Base {
                 : videoMeta.resolution
             }
           } else {
-            videoSize = ((playUrlStream?.size || 0) / (1024 * 1024)).toFixed(2)
+            // 未进入自动选档（未登录 / videopriority / 指定档位）时优先用接口自带体积；
+            // 缺失时探测真实体积，避免上传大小检查被 0 绕过而把超大视频发出去
+            const inlineSize = Number(playUrlStream?.size) || 0
+            if (inlineSize > 0) {
+              videoSize = (inlineSize / (1024 * 1024)).toFixed(2)
+            } else {
+              try {
+                videoSize = await getvideosize(
+                  playUrlStream?.base_url || playUrlStream?.url || '',
+                  playUrlPayload.dash?.audio?.[0]?.base_url || '',
+                  infoData.data.data.bvid
+                )
+              } catch {
+                videoSize = '0.00'
+              }
+              if (!(Number(videoSize) > 0)) {
+                const est = estimateStreamMb(playUrlStream, playUrlPayload.dash?.duration || infoData.data.data.duration, playUrlPayload.dash?.audio?.[0]?.bandwidth)
+                if (est > 0) videoSize = est.toFixed(2)
+              }
+            }
           }
           if (hasBilibiliContent('comment')) {
             const commentsData = await this.amagi.getBilibiliData('评论数据', {
@@ -396,13 +536,17 @@ export class Bilibili extends Base {
             const bypassSizeLimit = canBypassSizeLimit(this.e)
             if (correctList.allExceed && Config.bilibili.limitVideoSize !== false && !bypassSizeLimit) {
               markParseLimited(this.e, '体积超限')
-              await this.e.reply(`解析到的视频所有清晰度均超过 ${Config.bilibili.maxAutoVideoSize || 100}MB，已停止下载\n当前体积上限：${Config.bilibili.maxAutoVideoSize || 100}MB` + overLimitTipSuffix(), { reply: true })
+              await this.e.reply(`解析到的视频所有清晰度均超过 ${getAutoSizeLimitMb('bilibili', 100)}MB，已停止下载\n当前体积上限：${getAutoSizeLimitMb('bilibili', 100)}MB` + overLimitTipSuffix(), { reply: true })
             } else if (Config.upload.usefilelimit && Number(videoSize) > Number(Config.upload.filelimit) && !bypassSizeLimit) {
               markParseLimited(this.e, '超过上传大小限制')
               await this.e.reply(`设定的最大上传大小为 ${Config.upload.filelimit}MB\n当前解析到的视频大小为 ${Number(videoSize)}MB\n` + '视频太大了，还是去B站看吧~' + overLimitTipSuffix(), { reply: true })
             } else {
-              await this.getvideo(
-                { infoData: infoData.data, playUrlData, danmakuList })
+              await this.getvideo({
+                infoData: infoData.data,
+                playUrlData,
+                danmakuList,
+                shareKey: `bilibili:${infoData.data.data.bvid}:${biliCid}:${this.tierQn ?? 'auto'}`
+              })
             }
           }
           break
@@ -498,23 +642,27 @@ export class Bilibili extends Base {
             const correctList = await bilibiliProcessVideos({
               accept_description: playUrlData.result.accept_description,
               bvid: videoInfo.data.result.season_id.toString(),
-              qn: Config.bilibili.videoQuality
+              qn: Config.bilibili.videoQuality,
+              duration: playUrlData.result.dash?.duration,
+              audioBandwidth: playUrlData.result.dash?.audio?.[0]?.bandwidth
             }, simplify, playUrlData.result.dash.audio[0].base_url)
             if (correctList.allExceed && Config.bilibili.limitVideoSize !== false && !canBypassSizeLimit(this.e)) {
               markParseLimited(this.e, '体积超限')
-              this.e.reply(`解析到的视频所有清晰度均超过 ${Config.bilibili.maxAutoVideoSize || 100}MB，已停止下载\n当前体积上限：${Config.bilibili.maxAutoVideoSize || 100}MB` + overLimitTipSuffix(), { reply: true })
+              this.e.reply(`解析到的视频所有清晰度均超过 ${getAutoSizeLimitMb('bilibili', 100)}MB，已停止下载\n当前体积上限：${getAutoSizeLimitMb('bilibili', 100)}MB` + overLimitTipSuffix(), { reply: true })
               break
             }
             playUrlData.result.dash.video = correctList.videoList
             playUrlData.result.cept_description = correctList.accept_description
             await this.getvideo({
               infoData: videoInfo.data,
-              playUrlData
+              playUrlData,
+              shareKey: `bilibili:bangumi:${iddata.realid}:${Episode || 1}:${this.tierQn ?? 'auto'}`
             })
           } else {
             await this.getvideo({
               infoData: videoInfo.data,
-              playUrlData
+              playUrlData,
+              shareKey: `bilibili:bangumi:${iddata.realid}:${Episode || 1}:${this.tierQn ?? 'auto'}`
             })
           }
           break
@@ -635,31 +783,33 @@ export class Bilibili extends Base {
                 }
               }
 
-              await this.e.reply(await Render('bilibili/dynamic/DYNAMIC_TYPE_DRAW', {
-                image_url: cover(pics),
-                // 动态详情数据中，图文动态的描述文本在 major.opus.summary 中
-                text: dynamicInfo.data.data.item.modules.module_dynamic.major
-                  ? replacetext(
-                    br(dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.text || ''),
-                    dynamicInfo.data.data.item.modules.module_dynamic.major.opus?.summary?.rich_text_nodes || []
-                  )
-                  : '',
-                dianzan: Common.count(dynamicInfo.data.data.item.modules.module_stat.like.count),
-                pinglun: Common.count(dynamicInfo.data.data.item.modules.module_stat.comment.count),
-                share: Common.count(dynamicInfo.data.data.item.modules.module_stat.forward.count),
-                create_time: dynamicInfo.data.data.item.modules.module_author.pub_time,
-                avatar_url: dynamicInfo.data.data.item.modules.module_author.face,
-                frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                share_url: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
-                username: checkvip(userProfileData.data.data.card),
-                fans: Common.count(userProfileData.data.data.follower),
-                user_shortid: dynamicInfo.data.data.item.modules.module_author.mid,
-                total_favorited: Common.count(userProfileData.data.data.like_num),
-                following_count: Common.count(userProfileData.data.data.card.attention),
-                decoration_card: generateDecorationCard(dynamicInfo.data.data.item.modules.module_author.decoration_card),
-                render_time: Common.getCurrentTime(),
-                dynamicTYPE: '图文动态'
-              }))
+              {
+                const summary = dynamicInfo.data.data.item.modules.module_dynamic.major?.opus?.summary
+                const dynamicText = summary?.text || ''
+                const firstLine = String(dynamicText).split('\n').find(line => line.trim()) || 'B站图文动态'
+                const stat = dynamicInfo.data.data.item.modules.module_stat
+                await this.e.reply(await renderBilibiliInfoCard({
+                  cover: firstBiliImage(pics),
+                  kicker: 'BILIBILI · DYNAMIC',
+                  title: firstLine.trim().slice(0, 60),
+                  desc: formatBilibiliDynamicText(dynamicText, summary?.rich_text_nodes || [], { useDarkTheme: Common.useDarkTheme() }),
+                  descHtml: true,
+                  titleMeta: [
+                    dynamicInfo.data.data.item.modules.module_author.pub_time,
+                    `${pics.length} 张图`,
+                    dynamicInfo.data.data.item.id_str
+                  ],
+                  stats: [
+                    { label: '点赞', value: Common.count(stat.like.count) },
+                    { label: '评论', value: Common.count(stat.comment.count) },
+                    { label: '转发', value: Common.count(stat.forward.count) }
+                  ],
+                  author: buildBiliInfoAuthor(userProfileData),
+                  qr: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
+                  qrLabel: '扫码查看原动态',
+                  saveKey: `dynamic-draw-${dynamicInfo.data.data.item.id_str}`
+                }))
+              }
               break
             }
             /** 纯文 */
@@ -687,24 +837,30 @@ export class Bilibili extends Base {
                 }
               }
 
-              await this.e.reply(
-                await Render('bilibili/dynamic/DYNAMIC_TYPE_WORD', {
-                  text,
-                  dianzan: Common.count(dynamicInfo.data.data.item.modules.module_stat.like.count),
-                  pinglun: Common.count(dynamicInfo.data.data.item.modules.module_stat.comment.count),
-                  share: Common.count(dynamicInfo.data.data.item.modules.module_stat.forward.count),
-                  create_time: dynamicInfo.data.data.item.modules.module_author.pub_time,
-                  avatar_url: dynamicInfo.data.data.item.modules.module_author.face,
-                  frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                  share_url: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
-                  username: checkvip(dynamicInfo.data.data.card || userProfileData.data.data.card),
-                  fans: Common.count(dynamicInfo.data.data.follower),
-                  user_shortid: dynamicInfo.data.data.item.modules.module_author.mid,
-                  total_favorited: Common.count(userProfileData.data.data.like_num),
-                  following_count: Common.count(userProfileData.data.data.card.attention),
-                  dynamicTYPE: '纯文动态'
-                })
-              )
+              {
+                const summary = dynamicInfo.data.data.item.modules.module_dynamic.major?.opus?.summary
+                const firstLine = String(summary?.text || '').split('\n').find(line => line.trim()) || 'B站纯文动态'
+                const stat = dynamicInfo.data.data.item.modules.module_stat
+                await this.e.reply(await renderBilibiliInfoCard({
+                  kicker: 'BILIBILI · DYNAMIC',
+                  title: firstLine.trim().slice(0, 60),
+                  desc: text,
+                  descHtml: true,
+                  titleMeta: [
+                    dynamicInfo.data.data.item.modules.module_author.pub_time,
+                    dynamicInfo.data.data.item.id_str
+                  ],
+                  stats: [
+                    { label: '点赞', value: Common.count(stat.like.count) },
+                    { label: '评论', value: Common.count(stat.comment.count) },
+                    { label: '转发', value: Common.count(stat.forward.count) }
+                  ],
+                  author: buildBiliInfoAuthor(userProfileData),
+                  qr: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
+                  qrLabel: '扫码查看原动态',
+                  saveKey: `dynamic-word-${dynamicInfo.data.data.item.id_str}`
+                }))
+              }
               Config.bilibili.numcomment && commentsData && await this.e.reply(
                 await Render('bilibili/comment', {
                   Type: '动态',
@@ -790,27 +946,33 @@ export class Bilibili extends Base {
                   break
                 }
               }
-              await this.e.reply(
-                await Render('bilibili/dynamic/DYNAMIC_TYPE_FORWARD', {
-                  text,
-                  dianzan: Common.count(dynamicInfo.data.data.item.modules.module_stat.like.count),
-                  pinglun: Common.count(dynamicInfo.data.data.item.modules.module_stat.comment.count),
-                  share: Common.count(dynamicInfo.data.data.item.modules.module_stat.forward.count),
-                  create_time: dynamicInfo.data.data.item.modules.module_author.pub_time,
-                  avatar_url: dynamicInfo.data.data.item.modules.module_author.face,
-                  frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                  share_url: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
-                  username: checkvip(userProfileData.data.data.card),
-                  fans: Common.count(userProfileData.data.data.follower),
-                  user_shortid: dynamicInfo.data.data.item.modules.module_author.mid,
-                  total_favorited: Common.count(userProfileData.data.data.like_num),
-                  following_count: Common.count(userProfileData.data.data.card.attention),
-                  dynamicTYPE: '转发动态解析',
-                  decoration_card: generateDecorationCard(dynamicInfo.data.data.item.modules.module_author.decorate),
-                  render_time: Common.getCurrentTime(),
-                  original_content: { [dynamicInfo.data.data.item.orig.type]: data }
-                })
-              )
+              {
+                const stat = dynamicInfo.data.data.item.modules.module_stat
+                const outerFirstLine = String(dynamicInfo.data.data.item.modules.module_dynamic.desc?.text || '')
+                  .split('\n').find(line => line.trim()) || ''
+                const origType = dynamicInfo.data.data.item.orig?.type || '动态'
+                await this.e.reply(await renderBilibiliInfoCard({
+                  cover: data.cover || firstBiliImage(data.image_url),
+                  kicker: 'BILIBILI · FORWARD',
+                  title: data.title || outerFirstLine.trim().slice(0, 60) || 'B站转发动态',
+                  desc: [text, data.text].filter(Boolean).join('<br><br>'),
+                  descHtml: true,
+                  titleMeta: [
+                    dynamicInfo.data.data.item.modules.module_author.pub_time,
+                    `转发自 ${origType}`,
+                    dynamicInfo.data.data.item.id_str
+                  ],
+                  stats: [
+                    { label: '点赞', value: Common.count(stat.like.count) },
+                    { label: '评论', value: Common.count(stat.comment.count) },
+                    { label: '转发', value: Common.count(stat.forward.count) }
+                  ],
+                  author: buildBiliInfoAuthor(userProfileData),
+                  qr: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
+                  qrLabel: '扫码查看原动态',
+                  saveKey: `dynamic-forward-${dynamicInfo.data.data.item.id_str}`
+                }))
+              }
               break
             }
             /** 视频动态 */
@@ -829,30 +991,35 @@ export class Bilibili extends Base {
                   })
                 )
 
-                img = await Render('bilibili/dynamic/DYNAMIC_TYPE_AV',
-                  {
-                    image_url: [{ image_src: INFODATA.data.data.pic }],
-                    text: br(INFODATA.data.data.title),
-                    desc: br(INFODATA.data.data.desc || ''),
-                    dianzan: Common.count(INFODATA.data.data.stat.like),
-                    pinglun: Common.count(INFODATA.data.data.stat.reply),
-                    share: Common.count(INFODATA.data.data.stat.share),
-                    view: Common.count(INFODATA.data.data.stat.view),
-                    coin: Common.count(INFODATA.data.data.stat.coin),
-                    duration_text: dynamicInfo.data.data.item.modules.module_dynamic.major.archive.duration_text,
-                    create_time: Common.convertTimestampToDateTime(INFODATA.data.data.ctime),
-                    avatar_url: INFODATA.data.data.owner.face,
-                    frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                    share_url: 'https://www.bilibili.com/video/' + bvid,
-                    username: checkvip(userProfileData.data.data.card),
-                    fans: Common.count(userProfileData.data.data.follower),
-                    user_shortid: userProfileData.data.data.card.mid,
-                    total_favorited: Common.count(userProfileData.data.data.like_num),
-                    following_count: Common.count(userProfileData.data.data.card.attention),
-                    dynamicTYPE: '视频动态'
-                  }
-                )
-                await this.e.reply(img)
+                const videoStat = INFODATA.data.data.stat || {}
+                await this.e.reply(await renderBilibiliInfoCard({
+                  cover: INFODATA.data.data.pic,
+                  kicker: 'BILIBILI · DYNAMIC',
+                  title: INFODATA.data.data.title || 'B站视频动态',
+                  desc: formatBilibiliVideoDescText(INFODATA.data.data.desc_v2, INFODATA.data.data.desc || '', { useDarkTheme: Common.useDarkTheme() }),
+                  descHtml: true,
+                  titleMeta: [
+                    Common.convertTimestampToDateTime(INFODATA.data.data.ctime),
+                    dynamicInfo.data.data.item.modules.module_dynamic.major.archive.duration_text,
+                    bvid
+                  ],
+                  stats: [
+                    { label: '点赞', value: Common.count(videoStat.like) },
+                    { label: '投币', value: Common.count(videoStat.coin) },
+                    { label: '收藏', value: Common.count(videoStat.favorite) },
+                    { label: '播放', value: Common.count(videoStat.view), secondary: true },
+                    { label: '评论', value: Common.count(videoStat.reply), secondary: true },
+                    { label: '分享', value: Common.count(videoStat.share), secondary: true }
+                  ],
+                  author: buildBiliInfoAuthor(userProfileData, {
+                    name: INFODATA.data.data.owner?.name,
+                    avatar: INFODATA.data.data.owner?.face,
+                    mid: INFODATA.data.data.owner?.mid
+                  }),
+                  qr: 'https://www.bilibili.com/video/' + bvid,
+                  qrLabel: '扫码查看原视频',
+                  saveKey: `dynamic-av-${bvid}`
+                }))
               }
               break
             }
@@ -860,22 +1027,21 @@ export class Bilibili extends Base {
             case DynamicType.LIVE_RCMD: {
               const dynamicCARD = JSON.parse(dynamicInfo.data.data.item.modules.module_dynamic.major.live_rcmd.content)
               const userINFO = await getBilibiliData('用户主页数据', '', { host_mid: dynamicInfo.data.data.item.modules.module_author.mid, typeMode: 'strict' })
-              img = await Render('bilibili/dynamic/DYNAMIC_TYPE_LIVE_RCMD',
-                {
-                  image_url: [{ image_src: dynamicCARD.live_play_info.cover }],
-                  text: br(dynamicCARD.live_play_info.title),
-                  liveinf: br(`${dynamicCARD.live_play_info.area_name} | 房间号: ${dynamicCARD.live_play_info.room_id}`),
-                  username: checkvip(userINFO.data.data.card),
-                  avatar_url: userINFO.data.card.face,
-                  frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                  fans: Common.count(userINFO.data.data.follower),
-                  create_time: Common.convertTimestampToDateTime(dynamicInfo.data.data.item.modules.module_author.pub_ts),
-                  now_time: Common.getCurrentTime(),
-                  share_url: 'https://live.bilibili.com/' + dynamicCARD.live_play_info.room_id,
-                  dynamicTYPE: '直播动态'
-                }
-              )
-              await this.e.reply(img)
+              await this.e.reply(await renderBilibiliInfoCard({
+                cover: dynamicCARD.live_play_info.cover,
+                kicker: 'BILIBILI · LIVE',
+                title: dynamicCARD.live_play_info.title || 'B站直播动态',
+                desc: `${dynamicCARD.live_play_info.area_name || '直播'} | 房间号: ${dynamicCARD.live_play_info.room_id || ''}`,
+                titleMeta: [
+                  Common.convertTimestampToDateTime(dynamicInfo.data.data.item.modules.module_author.pub_ts),
+                  dynamicCARD.live_play_info.online != null ? `在线 ${Common.count(dynamicCARD.live_play_info.online)}` : ''
+                ],
+                stats: [],
+                author: buildBiliInfoAuthor(userINFO),
+                qr: 'https://live.bilibili.com/' + dynamicCARD.live_play_info.room_id,
+                qrLabel: '扫码进入直播间',
+                saveKey: `dynamic-live-${dynamicCARD.live_play_info.room_id}`
+              }))
               break
             }
             /** 文章/专栏动态 */
@@ -897,6 +1063,44 @@ export class Bilibili extends Base {
               ])
               const articleData = articleInfoBase.data.data
               const articleContent = articleInfo.data.data
+              const stats = articleData.stats || {}
+              const shareUrl = articleContent.dyn_id_str
+                ? `https://www.bilibili.com/opus/${articleContent.dyn_id_str}`
+                : `https://www.bilibili.com/read/cv${articleContent.id || articleId}`
+              const categories = Array.isArray(articleData.categories)
+                ? articleData.categories.map(item => item?.name || item).filter(Boolean)
+                : []
+              // 专栏正文保留原版图文排版，图片随正文一起出现在信息图里
+              const articleBody = formatBilibiliArticleBody(articleContent, { useDarkTheme: Common.useDarkTheme() })
+
+              await this.e.reply(await renderBilibiliInfoCard({
+                cover: articleData.banner_url || articleData.image_urls?.[0] || '',
+                kicker: 'BILIBILI · ARTICLE',
+                title: articleData.title || dynamicInfo.data.data.item.modules.module_dynamic?.major?.article?.title || 'B站专栏',
+                desc: articleBody || articleData.summary || '',
+                descHtml: Boolean(articleBody),
+                titleMeta: [
+                  dynamicInfo.data.data.item.modules.module_author.pub_time ||
+                    Common.convertTimestampToDateTime(dynamicInfo.data.data.item.modules.module_author.pub_ts),
+                  articleData.words ? `${articleData.words} 字` : '',
+                  articleId
+                ],
+                stats: [
+                  { label: '点赞', value: Common.count(stats.like) },
+                  { label: '收藏', value: Common.count(stats.favorite) },
+                  { label: '评论', value: Common.count(stats.reply) },
+                  { label: '播放', value: Common.count(stats.view), secondary: true },
+                  { label: '分享', value: Common.count(stats.dynamic || stats.share), secondary: true }
+                ],
+                author: buildBiliInfoAuthor(userProfileData),
+                hashtags: categories,
+                qr: shareUrl,
+                qrLabel: '扫码查看原专栏',
+                article: true,
+                saveKey: `dynamic-article-${articleId}`
+              }))
+
+              // 信息图之后补发专栏图片
               const articleImages = extractBilibiliArticleImages(articleContent)
               const processedArticleImages = await Promise.all(articleImages.map((url, index) => processImageUrl(url, articleData.title || 'B站专栏图片', index, {
                 Referer: 'https://www.bilibili.com/',
@@ -922,52 +1126,6 @@ export class Bilibili extends Base {
                   for (const forward of await makeForwardMsgBatched(this.e, imageMessages, '专栏图片')) await this.e.reply(forward)
                 }
               }
-
-              const stats = articleData.stats || {}
-              const shareUrl = articleContent.dyn_id_str
-                ? `https://www.bilibili.com/opus/${articleContent.dyn_id_str}`
-                : `https://www.bilibili.com/read/cv${articleContent.id || articleId}`
-              const categories = Array.isArray(articleData.categories)
-                ? articleData.categories.map(item => item?.name || item).filter(Boolean)
-                : []
-
-              img = await Render('bilibili/dynamic/DYNAMIC_TYPE_ARTICLE', {
-                username: checkvip(userProfileData.data.data.card),
-                avatar_url: userProfileData.data.data.card.face,
-                frame: dynamicInfo.data.data.item.modules.module_author.pendant.image,
-                create_time: dynamicInfo.data.data.item.modules.module_author.pub_time ||
-                  Common.convertTimestampToDateTime(dynamicInfo.data.data.item.modules.module_author.pub_ts),
-                title: articleData.title || dynamicInfo.data.data.item.modules.module_dynamic?.major?.article?.title || 'B站专栏',
-                summary: articleData.summary || '',
-                banner_url: articleData.banner_url || articleData.image_urls?.[0] || '',
-                categories,
-                words: articleData.words || 0,
-                body: formatBilibiliArticleBody(articleContent, { useDarkTheme: Common.useDarkTheme() }),
-                view: Common.count(stats.view),
-                like: Common.count(stats.like),
-                favorite: Common.count(stats.favorite),
-                reply: Common.count(stats.reply),
-                share: Common.count(stats.dynamic || stats.share),
-                render_time: Common.getCurrentTime(),
-                share_url: shareUrl,
-                dynamicTYPE: '专栏动态解析',
-                user_shortid: userProfileData.data.data.card.mid,
-                total_favorited: Common.count(userProfileData.data.data.like_num),
-                following_count: Common.count(userProfileData.data.data.card.attention),
-                fans: Common.count(userProfileData.data.data.follower)
-              })
-              await this.e.reply(img)
-
-              Config.bilibili.numcomment && commentsData && await this.e.reply(
-                await Render('bilibili/comment', {
-                  Type: '动态',
-                  CommentsData: bilibiliComments(commentsData.data),
-                  CommentLength: String((bilibiliComments(commentsData.data)?.length || 0)),
-                  share_url: shareUrl,
-                  ImageLength: articleImages.length || '动态中没有附带图片',
-                  shareurl: '动态分享链接'
-                })
-              )
               break
             }
             default: {
@@ -1071,7 +1229,7 @@ export class Bilibili extends Base {
    * @param {Array<any>} [videoData.danmakuList] - 弹幕列表
    * @returns {Promise<void>}
    */
-  async getvideo({ infoData, playUrlData, danmakuList = [] }) {
+  async getvideo({ infoData, playUrlData, danmakuList = [], shareKey }) {
     /** 获取视频 => FFMPEG合成 */
     // 如果配置了视频优先，则设置为未登录状态
     if (Config.bilibili.videopriority === true) this.islogin = false
@@ -1083,6 +1241,11 @@ export class Bilibili extends Base {
 
     // 有dash流则走高清（视频+音频合成）
     if (hasDashStream) {
+      // 多群/多会话同一视频：优先转发已发送的消息，跳过重复下载+合成+上传
+      if (shareKey && await tryForwardVideoMessage(this.e, shareKey)) {
+        logger.mark('[B站] 已复用其他会话的视频消息，跳过下载/合成')
+        return
+      }
       // 获取视频和音频的基础URL和ID
       const isOneVideo = this.Type === 'one_video'
       const videoId = isOneVideo ? infoData && infoData.data.bvid : infoData && infoData.result.season_id
@@ -1101,7 +1264,7 @@ export class Bilibili extends Base {
       if (!videoUrl || !audioUrl) {
         const videoStream = getBilibiliVideoStream(playUrlData)
         if (videoStream?.url) {
-          await downloadVideo(this.e, { video_url: videoStream.url, title: { timestampTitle: `tmp_${Date.now()}.mp4`, originTitle: `${this.downloadfilename}.mp4` }, cacheKey: `bilibili:${this.downloadfilename || videoStream.url}:${this.tierQn ?? 'auto'}`, nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(videoStream, this.tierQn) } })
+          await downloadVideo(this.e, { video_url: videoStream.url, title: { timestampTitle: `tmp_${Date.now()}.mp4`, originTitle: `${this.downloadfilename}.mp4` }, cacheKey: shareKey || `bilibili:${this.downloadfilename || videoStream.url}:${this.tierQn ?? 'auto'}`, nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(videoStream, this.tierQn) } })
         } else {
           logger.error("无法下载视频,请配置CooKie后重试")
         }
@@ -1167,9 +1330,16 @@ export class Bilibili extends Base {
         const quality = buildBiliQualityLabel(selectedVideo, selectedVideo?.id)
         // 根据文件大小选择上传方式；各群基于同一文件路径上传，发送锁会按该路径串行，避免依次生成的缩略图冲突
         if (mergedFile.totalBytes > (Config.upload?.filelimit || 100)) {
-          await uploadFile(this.e, { filepath: mergedFile.filepath, totalBytes: mergedFile.totalBytes, originTitle: this.downloadfilename }, '', { useGroupFile: true, nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality } })
+          await uploadFile(this.e, { filepath: mergedFile.filepath, totalBytes: mergedFile.totalBytes, originTitle: this.downloadfilename }, '', {
+            useGroupFile: true,
+            nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality },
+            onMessageSent: (id) => shareKey && rememberVideoMessage(shareKey, this.e, id)
+          })
         } else {
-          await uploadFile(this.e, { filepath: mergedFile.filepath, totalBytes: mergedFile.totalBytes, originTitle: this.downloadfilename }, '', { nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality } })
+          await uploadFile(this.e, { filepath: mergedFile.filepath, totalBytes: mergedFile.totalBytes, originTitle: this.downloadfilename }, '', {
+            nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality },
+            onMessageSent: (id) => shareKey && rememberVideoMessage(shareKey, this.e, id)
+          })
         }
       }
     } else {
@@ -1193,12 +1363,15 @@ export class Bilibili extends Base {
             await Common.removeFile(videoFile.filepath, true)
             if (ok) {
               const size = await Common.getVideoFileSize(resultPath)
-              await uploadFile(this.e, { filepath: resultPath, totalBytes: size, originTitle: this.downloadfilename }, '', { nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(durl[0], this.tierQn) } })
+              await uploadFile(this.e, { filepath: resultPath, totalBytes: size, originTitle: this.downloadfilename }, '', {
+                nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(durl[0], this.tierQn) },
+                onMessageSent: (id) => shareKey && rememberVideoMessage(shareKey, this.e, id)
+              })
               return
             }
           }
         }
-        await downloadVideo(this.e, { video_url: videoUrl, title: { timestampTitle: `tmp_${Date.now()}.mp4`, originTitle: `${this.downloadfilename}.mp4` }, cacheKey: `bilibili:${this.downloadfilename || videoUrl}:${this.tierQn ?? 'auto'}`, nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(durl[0], this.tierQn) } })
+        await downloadVideo(this.e, { video_url: videoUrl, title: { timestampTitle: `tmp_${Date.now()}.mp4`, originTitle: `${this.downloadfilename}.mp4` }, cacheKey: shareKey || `bilibili:${this.downloadfilename || videoUrl}:${this.tierQn ?? 'auto'}`, nameParts: { ...buildBiliNameParts(infoData, this.downloadfilename), quality: buildBiliQualityLabel(durl[0], this.tierQn) } })
       } else {
         logger.error("无法下载视频,请配置CooKie后重试")
       }
@@ -1573,6 +1746,22 @@ const oid = (dynamicINFO) => {
  * @property {boolean} returns.volAdjusted - 体积上限下探是否已自动下调档位
  * @property {number} returns.volSetSizeMb - 设定档位的体积（MB）
  */
+/**
+ * 根据码流带宽与视频时长估算体积（MB）。
+ * B站 dash 返回的 bandwidth 单位为 bit/s，估算值用于接口未给出体积或探测失败时兜底。
+ * @param {{ bandwidth?: number }} video 视频码流
+ * @param {number} duration 时长（秒）
+ * @param {number} [audioBandwidth] 音频码率（bit/s）
+ * @returns {number}
+ */
+const estimateStreamMb = (video, duration, audioBandwidth = 0) => {
+  const bandwidth = Number(video?.bandwidth) || 0
+  const seconds = Number(duration) || 0
+  if (bandwidth <= 0 || seconds <= 0) return 0
+  const totalBits = (bandwidth + (Number(audioBandwidth) || 0)) * seconds
+  return Number((totalBits / 8 / (1024 * 1024)).toFixed(2))
+}
+
 export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl) => {
   // 如果不是自动选择模式，直接根据配置的清晰度选择视频
   if (qualityOptions.qn !== 0 && Config.bilibili.videoQuality !== 0) {
@@ -1607,20 +1796,28 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
     let volAdjusted = false
     let volSetSizeMb = 0
     if (matchedVideo && videoList.length > 1 && Config.bilibili.limitVideoSize !== false) {
-      const vpLimit = qualityOptions?.maxAutoVideoSize || Config.bilibili.maxAutoVideoSize || 100
+      const vpLimit = qualityOptions?.maxAutoVideoSize || getAutoSizeLimitMb('bilibili', 100)
       const vpLimitBytes = vpLimit * 1024 * 1024
       try {
         const matchSize = await getvideosize(matchedVideo.base_url, audioUrl, qualityOptions.bvid)
-        const matchBytes = parseFloat(matchSize.replace('MB', '')) * 1024 * 1024
-        if (matchBytes > vpLimitBytes) {
-          volSetSizeMb = parseFloat(matchSize.replace('MB', ''))
+        const matchMeasured = parseFloat(matchSize) || 0
+        // 探测无数据时用码率 × 时长估算，避免把超限档位当成「0MB」直接下载
+        const matchMb = matchMeasured > 0
+          ? matchMeasured
+          : estimateStreamMb(matchedVideo, qualityOptions.duration, qualityOptions.audioBandwidth)
+        const matchBytes = matchMb * 1024 * 1024
+        if (matchMb > 0 && matchBytes > vpLimitBytes) {
+          volSetSizeMb = matchMb
           // 取所有体积不超过限制的码流中 id 最高的一档；全部超限时取 id 最低的一档兜底
-          const candidates = []
-          for (const video of videoList) {
-            const size = await getvideosize(video.base_url, audioUrl, qualityOptions.bvid)
-            candidates.push({ video, size: parseFloat(size.replace('MB', '')) })
-          }
-          const fit = candidates.filter(c => c.size <= vpLimit)
+          const sizes = await Promise.all(videoList.map(async (video) => {
+            const size = await getvideosize(video.base_url, audioUrl, qualityOptions.bvid).catch(() => '0')
+            const measured = parseFloat(size) || 0
+            return measured > 0
+              ? measured
+              : estimateStreamMb(video, qualityOptions.duration, qualityOptions.audioBandwidth)
+          }))
+          const candidates = videoList.map((video, index) => ({ video, size: sizes[index] }))
+          const fit = candidates.filter(c => c.size > 0 && c.size <= vpLimit)
           const pool = fit.length ? fit : candidates
           const pick = fit.length
             ? pool.reduce((a, b) => (b.video.id > a.video.id ? b : a))
@@ -1654,23 +1851,38 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
   const results = {}
   logger.info('开始获取视频大小...')
 
-  for (const video of videoList) {
+  // 各档位体积互不依赖，并行探测，避免多档位串行 HEAD 拉长解析耗时
+  await Promise.all(videoList.map(async (video) => {
+    const estimateMb = estimateStreamMb(video, qualityOptions.duration, qualityOptions.audioBandwidth)
     try {
       const size = await getvideosize(video.base_url, audioUrl, qualityOptions.bvid)
-      results[video.id] = size
-      logger.info(`视频ID ${video.id} (${qnd[video.id]}) 大小: ${size}`)
+      const measured = parseFloat(size) || 0
+      if (measured > 0) {
+        results[video.id] = size
+        logger.info(`视频ID ${video.id} (${qnd[video.id]}) 大小: ${size}`)
+      } else if (estimateMb > 0) {
+        results[video.id] = estimateMb.toFixed(2)
+        logger.info(`视频ID ${video.id} (${qnd[video.id]}) 体积无数据，按码率估算: ${estimateMb}MB`)
+      } else {
+        results[video.id] = '999999MB'
+      }
     } catch (error) {
-      logger.error(`获取视频ID ${video.id} 大小时出错:`, error)
-      // 设置一个默认的大值，确保它不会被选中
-      results[video.id] = '999999MB'
+      if (estimateMb > 0) {
+        results[video.id] = estimateMb.toFixed(2)
+        logger.warn(`视频ID ${video.id} 体积探测失败，按码率估算 ${estimateMb}MB: ${error?.message || error}`)
+      } else {
+        logger.error(`获取视频ID ${video.id} 大小时出错:`, error)
+        // 无任何数据可用，设置大值确保不会被选中
+        results[video.id] = '999999MB'
+      }
     }
-  }
+  }))
 
   logger.info('所有视频大小结果:', results)
 
   // 将结果对象的值转换为数字，并找到最接近但不超过 qualityOptions.maxAutoVideoSize 或 Config.bilibili.maxAutoVideoSize 的值
   // 关闭「发送上限」时仍按该上限向下选择档位，只是超限时不再拦截发送
-  const limitMb = Number(qualityOptions?.maxAutoVideoSize || Config.bilibili.maxAutoVideoSize || 100)
+  const limitMb = Number(qualityOptions?.maxAutoVideoSize || getAutoSizeLimitMb('bilibili', 100))
   const maxSize = limitMb > 0 ? limitMb : Infinity
   logger.info('最大允许大小:', maxSize, 'MB')
 
@@ -1691,7 +1903,8 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
     const size = parseFloat(sizeStrVal.replace('MB', ''))
     logger.info(`检查视频ID ${idNum} (${qnd[idNum]}), 大小: ${size}MB`)
 
-    if (size <= maxSize) {
+    // 体积探测失败（0）不参与选档，避免被当成「0MB」选中最高画质
+    if (size > 0 && size <= maxSize) {
       // 记录小于限制的最大视频ID
       if (largestUnderLimit === null) {
         // 第一次找到符合条件的视频，直接记录
@@ -1754,9 +1967,10 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
   } else {
     // 所有清晰度均超过体积上限：标记 allExceed，仍保留最低画质供兜底，由下载层拦截
     allExceed = true
-    const lastVideo = [...videoList].pop()
-    if (lastVideo) {
-      videoList = [lastVideo]
+    // 兜底取 id 最小的码流（不依赖接口返回顺序）
+    const lowestVideo = [...videoList].sort((a, b) => Number(a.id) - Number(b.id))[0]
+    if (lowestVideo) {
+      videoList = [lowestVideo]
     }
     // 更新 OBJECT.DATA.data.accept_description 为最低画质的描述
     const lastDescription = [...qualityOptions.accept_description].pop()
@@ -1785,25 +1999,24 @@ export const bilibiliProcessVideos = async (qualityOptions, videoList, audioUrl)
  * @returns  返回视频和音频总大小(MB),保留2位小数
  */
 export const getvideosize = async (videourl, audiourl, bvid) => {
-  const videoheaders = await new Networks({
-    url: videourl,
-    headers: {
-      ...baseHeaders,
-      Referer: `https://api.bilibili.com/video/${bvid}`,
-      Cookie: Config.cookies.bilibili
-    }
-  }).getHeaders()
-  const audioheaders = await new Networks({
-    url: audiourl,
-    headers: {
-      ...baseHeaders,
-      Referer: `https://api.bilibili.com/video/${bvid}`,
-      Cookie: Config.cookies.bilibili
-    }
-  }).getHeaders()
+  const headers = {
+    ...baseHeaders,
+    Referer: `https://api.bilibili.com/video/${bvid}`,
+    Cookie: Config.cookies.bilibili
+  }
+  const videoheaders = await new Networks({ url: videourl, headers }).getHeaders()
+  // 无音频流（单文件直链）时不再空 URL 请求
+  const audioheaders = audiourl ? await new Networks({ url: audiourl, headers }).getHeaders() : {}
+  // 部分 CDN 忽略 Range 返回 200（只有 content-length），需要兜底，否则体积会算成 0
+  const readBytes = (h) => {
+    const rangeSize = h?.['content-range']?.match(/\/(\d+)/)?.[1]
+    if (rangeSize) return parseInt(rangeSize, 10)
+    const length = parseInt(h?.['content-length'] || '0', 10)
+    return Number.isFinite(length) && length > 0 ? length : 0
+  }
 
-  const videoSize = videoheaders['content-range']?.match(/\/(\d+)/) ? parseInt(videoheaders['content-range']?.match(/\/(\d+)/)[1], 10) : 0
-  const audioSize = audioheaders['content-range']?.match(/\/(\d+)/) ? parseInt(audioheaders['content-range']?.match(/\/(\d+)/)[1], 10) : 0
+  const videoSize = readBytes(videoheaders)
+  const audioSize = readBytes(audioheaders)
 
   const videoSizeInMB = (videoSize / (1024 * 1024)).toFixed(2)
   const audioSizeInMB = (audioSize / (1024 * 1024)).toFixed(2)

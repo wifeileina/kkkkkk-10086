@@ -6,6 +6,7 @@ import { createTempVideoTitle } from './DownloadSupport.js'
 import { canBypassSizeLimit } from './ParsePermission.js'
 import { markParseFailed } from './EmojiReaction.js'
 import { getCachedVideo, setCachedVideo, runSingleFlight } from './ResourceCache.js'
+import { tryForwardVideoMessage, rememberVideoMessage } from './VideoForward.js'
 import { mergeFile } from './FFmpeg.js'
 import cfg from '../../../../lib/config/config.js'
 import { Render } from './Render.js'
@@ -479,7 +480,7 @@ const sendMasterMessage = async (platform, img) => {
  * @param {uploadFileOptions} [options] 上传参数
  * @returns {Promise<boolean>}
  */
-const sendVideoUrl = async (e, videoUrl, options) => {
+const sendVideoUrl = async (e, videoUrl, options, onSent) => {
   if (!videoUrl) return false
   const isActiveMessage = options?.active && options?.activeOption
   const target = isActiveMessage && options?.activeOption?.uin
@@ -494,7 +495,11 @@ const sendVideoUrl = async (e, videoUrl, options) => {
       ? () => target?.sendMsg(videoMessage || videoUrl)
       : () => (target?.sendMsg ? target.sendMsg(videoMessage || videoUrl) : e.reply(videoMessage || videoUrl))
     const status = await sendVideoWithRetry(videoLockKey(videoUrl, videoUrl), send)
-    return !!status?.message_id
+    if (status?.message_id) {
+      try { onSent?.(status.message_id) } catch { /* 忽略 */ }
+      return true
+    }
+    return false
   } catch (error) {
     logger.debug(`视频URL直发失败，回退本地下载上传: ${error instanceof Error ? error.message : String(error)}`)
     return false
@@ -631,8 +636,13 @@ export const uploadFile = async (e, file, videoUrl, options) => {
         () => isActiveMessage ? target?.sendMsg(segment.video(File) || videoUrl) : e.reply(segment.video(File) || videoUrl)
       )
       // 重试后仍未发出：属真实发送失败（非体积等规则限制），标记解析失败以便贴哭泣表情
-      if (!status?.message_id) markParseFailed(e, '视频发送失败')
-      return !!status?.message_id
+      if (!status?.message_id) {
+        markParseFailed(e, '视频发送失败')
+        return false
+      }
+      // 记录消息 ID，供其他群/会话直接转发复用，避免重复上传
+      try { options?.onMessageSent?.(status.message_id) } catch { /* 忽略 */ }
+      return true
     }
   } catch (error) {
     if (options && options.active === false) {
@@ -654,19 +664,37 @@ export const uploadFile = async (e, file, videoUrl, options) => {
  * @returns {Promise<boolean>}
  */
 export const downloadVideo = async (e, downloadOpt, uploadOpt) => {
+  const cacheKey = downloadOpt.cacheKey
+  // 多群/多会话同一视频：优先转发已发送的消息，避免重复下载与上传
+  if (!uploadOpt?.active && !uploadOpt?.activeOption && cacheKey && await tryForwardVideoMessage(e, cacheKey)) {
+    logger.mark(`[视频转发] 已复用其他会话的视频消息，跳过下载/上传: ${cacheKey}`)
+    return true
+  }
   // 获取文件大小（仅用于大小限制判断，失败不阻断后续发送）
+  // 命中已下载文件缓存时直接复用缓存体积，省去一次 HEAD 探测
+  const cachedVideo = cacheKey ? getCachedVideo(cacheKey) : null
+  const cachedSizeMb = cachedVideo?.filepath ? Number(cachedVideo.totalBytes) : 0
+  // 平台接口已给出精确体积（抖音 data_size / 小红书 stream.size）时直接复用，省去一次 HEAD 往返
+  const knownBytes = Number(downloadOpt.fileSizeBytes) || 0
   let fileSize = 0
   let fileSizeInMB = '0.00'
-  let fileSizeContent = 0
-  try {
-    const fileHeaders = await new Networks({ url: downloadOpt.video_url, headers: downloadOpt.headers ?? baseHeaders }).getHeaders()
-    fileSizeContent = fileHeaders['content-range']?.match(/\/(\d+)/)?.[1]
-      ? parseInt(fileHeaders['content-range'].match(/\/(\d+)/)[1], 10)
-      : parseInt(fileHeaders['content-length'] || '0', 10)
-    fileSizeInMB = (fileSizeContent / (1024 * 1024)).toFixed(2)
+  if (cachedSizeMb > 0) {
+    fileSizeInMB = cachedSizeMb.toFixed(2)
     fileSize = parseInt(parseFloat(fileSizeInMB).toFixed(2))
-  } catch (error) {
-    logger.warn('获取视频大小失败，跳过大小限制检查:', error)
+  } else if (knownBytes > 0) {
+    fileSizeInMB = (knownBytes / (1024 * 1024)).toFixed(2)
+    fileSize = parseInt(parseFloat(fileSizeInMB).toFixed(2))
+  } else {
+    try {
+      const fileHeaders = await new Networks({ url: downloadOpt.video_url, headers: downloadOpt.headers ?? baseHeaders }).getHeaders()
+      const fileSizeContent = fileHeaders['content-range']?.match(/\/(\d+)/)?.[1]
+        ? parseInt(fileHeaders['content-range'].match(/\/(\d+)/)[1], 10)
+        : parseInt(fileHeaders['content-length'] || '0', 10)
+      fileSizeInMB = (fileSizeContent / (1024 * 1024)).toFixed(2)
+      fileSize = parseInt(parseFloat(fileSizeInMB).toFixed(2))
+    } catch (error) {
+      logger.warn('获取视频大小失败，跳过大小限制检查:', error)
+    }
   }
 
   if (Config.upload.usefilelimit && Config.upload.filelimit && fileSize > Config.upload.filelimit && !canBypassSizeLimit(e)) {
@@ -691,8 +719,7 @@ export const downloadVideo = async (e, downloadOpt, uploadOpt) => {
   // 桌面 UA + 空 Cookie 会被 403，需移动端 UA + douyin 来源页 Referer + 抖音 Cookie 才能本地抓取
   const isDouyinPlay = /(?:aweme\.snssdk\.com\/aweme\/v1\/(?:play|playwm)\/|(?:^|\.)douyinvod\d*\.com\/|(?:^|\.)ixigua\.com\/|(?:^|\.)vod\.bytedance\.com\/)/i.test(downloadOpt.video_url || '')
 
-  // 下载选项与缓存 key 提前构建，URL 直发成功后也用于后台写缓存
-  const cacheKey = downloadOpt.cacheKey
+  // 下载选项提前构建，URL 直发成功后也用于后台写缓存
   const buildDownloadOpt = () => {
     const headers = isDouyinPlay
       ? {
@@ -714,7 +741,12 @@ export const downloadVideo = async (e, downloadOpt, uploadOpt) => {
   // QQBot 需自抓视频URL上传，先裸探测能否公开抓取；抓不了（如抖音防盗链403）则退回本地下载
   const urlFetchable = botAdapter !== 'QQBot' || await isUrlBareFetchable(downloadOpt.video_url)
   if (botAdapter === 'QQBot') logger.debug(`[URL直发] 裸探测 ${downloadOpt.video_url} => ${urlFetchable ? '可抓取' : '不可抓取(回退本地)'}`)
-  const urlSent = canSendRemoteVideo && urlFetchable && await sendVideoUrl(e, downloadOpt.video_url, uploadOpt)
+  const urlSent = canSendRemoteVideo && urlFetchable && await sendVideoUrl(
+    e,
+    downloadOpt.video_url,
+    uploadOpt,
+    (messageId) => rememberVideoMessage(cacheKey, e, messageId)
+  )
 
   if (urlSent) {
     logger.mark(`视频大小 (${fileSizeInMB} MB) 已通过URL发送，跳过本地下载`)
@@ -735,7 +767,12 @@ export const downloadVideo = async (e, downloadOpt, uploadOpt) => {
       logger.debug(`[缓存命中] ${cacheKey} 复用已下载文件`)
     } else if (cached?.url && canSendRemoteVideo) {
       // 命中缓存的视频链接：优先复用链接直发，避免重复本地下载；链接失效时回退本地下载
-      const urlReused = await sendVideoUrl(e, cached.url, uploadOpt)
+      const urlReused = await sendVideoUrl(
+        e,
+        cached.url,
+        uploadOpt,
+        (messageId) => rememberVideoMessage(cacheKey, e, messageId)
+      )
       if (urlReused) {
         logger.mark(`命中缓存视频链接，已直接复用发送，跳过本地下载`)
         return true
@@ -766,7 +803,8 @@ export const downloadVideo = async (e, downloadOpt, uploadOpt) => {
     ...uploadOpt,
     useGroupFile,
     nameParts: downloadOpt.nameParts,
-    fileName: downloadOpt.fileName
+    fileName: downloadOpt.fileName,
+    onMessageSent: (messageId) => rememberVideoMessage(cacheKey, e, messageId)
   })
 }
 

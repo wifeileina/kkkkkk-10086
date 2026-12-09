@@ -72,6 +72,19 @@ const makeBatches = (list, limit, byteLimit) => {
  */
 export const makeForwardMsg = (e, msgs, dec) => common.makeForwardMsg(e, msgs, dec)
 
+/**
+ * 构造合并转发标题：@作者 描述 #标签，空字段自动省略。
+ * 抖音与小红书的转发标题格式一致，统一在此实现，避免平台各自维护。
+ * @param {{ author?: string, description?: string, tags?: string[] }} nameParts
+ * @returns {string}
+ */
+export const buildForwardTitle = ({ author, description, tags } = {}) => {
+  const list = Array.isArray(tags) ? tags : []
+  return [`@${author || '未知用户'}`, description, list.map((tag) => `#${tag}`).join(' ')]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export const makeForwardMsgBatched = async (e, msgs, dec, limit = MAX_FORWARD_MESSAGES, byteLimit = MAX_FORWARD_BYTES, options = {}) => {
   const list = Array.isArray(msgs) ? msgs : [msgs]
   const batches = makeBatches(list, limit, byteLimit)

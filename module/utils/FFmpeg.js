@@ -21,11 +21,6 @@ import Common from './Common.js'
  * @property {string} VideoAudioOptions.path2
  * @property {string} VideoAudioOptions.resultPath
  * @property {(success: boolean, resultPath: string) => (boolean|Promise<boolean>)} VideoAudioOptions.callback
- * @property {Object} Video3AudioOptions
- * @property {string} Video3AudioOptions.path
- * @property {string} Video3AudioOptions.path2
- * @property {string} Video3AudioOptions.resultPath
- * @property {(success: boolean, resultPath: string) => (boolean|Promise<boolean>)} Video3AudioOptions.callback
  * @property {Object} getVideoSizeOptions
  * @property {string} getVideoSizeOptions.path
  * @property {Object} compressVideoOptions
@@ -38,12 +33,11 @@ import Common from './Common.js'
  */
 
 /**
- * @typedef {'二合一（视频 + 音频）' | '视频*3 + 音频' | '获取指定视频文件时长' | '压缩视频'} OperationType
+ * @typedef {'二合一（视频 + 音频）' | '获取指定视频文件时长' | '压缩视频'} OperationType
  */
 
 /**
  * @typedef {'二合一（视频 + 音频）'} VideoAudioOperation
- * @typedef {'视频*3 + 音频'} Video3AudioOperation
  * @typedef {'获取指定视频文件时长'} GetVideoSizeOperation
  * @typedef {'压缩视频'} CompressVideoOperation
  */
@@ -51,14 +45,13 @@ import Common from './Common.js'
 /**
  * @typedef {Object} FFHandlerOptions
  * @property {FFmpegClientOptions['VideoAudioOptions']} VideoAudioOperation
- * @property {FFmpegClientOptions['Video3AudioOptions']} Video3AudioOperation
  * @property {FFmpegClientOptions['getVideoSizeOptions']} 获取指定视频文件时长
  * @property {FFmpegClientOptions['compressVideoOptions']} 压缩视频
  */
 
 /**
  * @template {OperationType} T
- * @typedef {T extends '二合一（视频 + 音频）' ? {status: boolean, error: Error|null, stdout: string, stderr: string} : T extends '视频*3 + 音频' ? {status: boolean, error: Error|null, stdout: string, stderr: string} : T extends '获取指定视频文件时长' ? number : T extends '压缩视频' ? string : never} MergeFileResult
+ * @typedef {T extends '二合一（视频 + 音频）' ? {status: boolean, error: Error|null, stdout: string, stderr: string} : T extends '获取指定视频文件时长' ? number : T extends '压缩视频' ? string : never} MergeFileResult
  */
 
 class FFmpeg {
@@ -93,14 +86,6 @@ class FFmpeg {
     switch (this.type) {
       case '二合一（视频 + 音频）': {
         const result = await ffmpeg(`-y -i "${opt.path}" -i "${opt.path2}" -c copy "${opt.resultPath}"`)
-        if (result && typeof result === 'object' && 'status' in result) {
-          result.status ? logger.mark(`视频合成成功！文件地址：${opt.resultPath}`) : logger.error(result)
-          if (opt.callback) await opt.callback(result.status, opt.resultPath)
-        }
-        return /** @type {MergeFileResult<T>} */ (result)
-      }
-      case '视频*3 + 音频': {
-        const result = await ffmpeg(`-y -stream_loop 2 -i "${opt.path}" -i "${opt.path2}" -filter_complex "[0:v]setpts=N/FRAME_RATE/TB[v];[0:a][1:a]amix=inputs=2:duration=shortest:dropout_transition=3[aout]" -map "[v]" -map "[aout]" -c:v libx264 -c:a aac -b:a 192k -shortest "${opt.resultPath}"`)
         if (result && typeof result === 'object' && 'status' in result) {
           result.status ? logger.mark(`视频合成成功！文件地址：${opt.resultPath}`) : logger.error(result)
           if (opt.callback) await opt.callback(result.status, opt.resultPath)
@@ -388,12 +373,16 @@ export const loopVideoWithTransition = async (options) => {
     }
 
     const hasSourceAudio = await hasAudioStream(inputPath)
+    // 音频固定权重混音：
+    // - 源音轨先用 apad 补齐到成片时长，避免其提前结束触发 amix 的增益重分配（听到音量突然变大）；
+    // - normalize=0 禁止 amix 在输入结束时自动提高剩余音轨音量，0.5 + 0.5 与原本的等分混音音量一致；
+    // - 最终用 -t 精确裁剪到成片时长，避免 -shortest 不生效时画面停在最后一帧直到音乐结束。
     const audioFilter = hasSourceAudio
-      ? `${filterComplex};[0:a][${bgmInputIndex}:a]amix=inputs=2:duration=longest:dropout_transition=3[aout]`
-      : `${filterComplex};[${bgmInputIndex}:a]asetpts=PTS-STARTPTS[aout]`
+      ? `${filterComplex};[0:a]apad=whole_dur=${totalDuration.toFixed(3)},volume=0.5[a0];[${bgmInputIndex}:a]volume=0.5[a1];[a0][a1]amix=inputs=2:duration=longest:normalize=0[aout]`
+      : `${filterComplex};[${bgmInputIndex}:a]asetpts=PTS-STARTPTS,apad[aout]`
     const result = await ffmpeg(
       `-y ${inputArgs} ${bgmInputArgs} -filter_complex "${audioFilter}" ` +
-        `-map "[outv]" -map "[aout]" -c:v libx264 -c:a aac -b:a 192k -pix_fmt yuv420p -shortest "${outputPath}"`
+        `-map "[outv]" -map "[aout]" -c:v libx264 -c:a aac -b:a 192k -pix_fmt yuv420p -t ${totalDuration.toFixed(3)} "${outputPath}"`
     )
 
     let mergeContext
