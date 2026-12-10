@@ -282,7 +282,7 @@ const schemas = [
   sw('app.removeCache', '删除视频缓存', '自动删除下载到本地的视频缓存'),
   num('app.cacheRetentionMinutes', '缓存保存时间', 1, 10080, '分钟', '下载的视频/图片缓存保留时长，超时自动清理；需开启“删除视频缓存”'),
   sw('app.sendforwardmsg', '发送合并转发消息'),
-  sw('app.fakeForward', '伪造合并转发消息', '开启后使用触发者身份展示转发'),
+  sw('app.fakeForward', '伪造合并转发消息', '关闭时使用默认昵称「小卡」与默认头像；开启后使用触发者的群名片/昵称与 QQ 头像展示转发'),
   select('app.errorLogSendTo', '错误日志接收者', [
     option('主人', 'master'),
     option('全部主人', 'allMasters'),

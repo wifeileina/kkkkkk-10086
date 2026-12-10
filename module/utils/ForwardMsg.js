@@ -1,5 +1,5 @@
-import common from '../../../../lib/common/common.js'
 import fs from 'node:fs'
+import Config from './Config.js'
 
 // QQ 合并转发单条上限 100 个节点，标题（description）本身占 1 个节点，
 // 故每批最多塞 99 条消息，超过则拆分出下一个合并转发。
@@ -60,6 +60,54 @@ const makeBatches = (list, limit, byteLimit) => {
   return batches
 }
 
+/** 默认转发身份：与已停用的示例插件「合并转发自定义昵称」保持一致 */
+const DEFAULT_FORWARD_NAME = '小卡'
+const DEFAULT_FORWARD_UIN = '2821678322'
+
+/**
+ * 合并转发节点的显示身份。
+ * - app.fakeForward 开启：使用触发者身份（群名片 / 昵称 + QQ 号，头像随 QQ 号）；
+ * - 未开启：使用默认身份（默认昵称 + 默认 QQ 号头像）。
+ * @param {*} e 消息事件
+ * @returns {{name: string, uin: string}}
+ */
+const resolveForwardIdentity = (e) => {
+  if (Config.app?.fakeForward === true) {
+    const uin = String(e?.user_id ?? e?.sender?.user_id ?? '').trim()
+    if (uin) {
+      const name = String(e?.sender?.card || e?.sender?.nickname || e?.nickname || uin).trim() || uin
+      return { name, uin }
+    }
+  }
+  return { name: DEFAULT_FORWARD_NAME, uin: DEFAULT_FORWARD_UIN }
+}
+
+/**
+ * 构造带昵称 / 头像的转发节点。
+ * OneBotv11 适配器按 node.nickname / node.user_id 生成每条节点的展示身份，
+ * 自定义 user_id 即对应 QQ 头像，因此这里显式写入身份而不是交给框架匿名处理。
+ */
+const buildForwardNodes = (e, msgs, dec) => {
+  const identity = resolveForwardIdentity(e)
+  const time = Math.floor(Date.now() / 1000)
+  const nodes = []
+  if (dec) nodes.push({ message: dec })
+  for (const message of Array.isArray(msgs) ? msgs : [msgs]) nodes.push({ message })
+  return nodes.map((node) => ({
+    ...node,
+    nickname: identity.name,
+    user_id: identity.uin,
+    time
+  }))
+}
+
+/** 转成适配器可发送的转发元素；适配器自带 makeForwardMsg 时优先复用 */
+const toForwardElement = (e, nodes) => {
+  if (e?.group?.makeForwardMsg) return e.group.makeForwardMsg(nodes)
+  if (e?.friend?.makeForwardMsg) return e.friend.makeForwardMsg(nodes)
+  return { type: 'node', data: nodes }
+}
+
 /**
  * 按 QQ 合并转发上限分批构造转发消息（同时按条数与字节预算切批）
  * @param {*} e 消息事件（或 Bot 实例）
@@ -70,7 +118,7 @@ const makeBatches = (list, limit, byteLimit) => {
  * @param {{titleOnce?: boolean}} [options] 标题是否只放在第一批，默认 false
  * @returns {Promise<Array>} 合并转发元素数组，每个元素可直接 e.reply / sendMsg
  */
-export const makeForwardMsg = (e, msgs, dec) => common.makeForwardMsg(e, msgs, dec)
+export const makeForwardMsg = (e, msgs, dec) => toForwardElement(e, buildForwardNodes(e, msgs, dec))
 
 /**
  * 构造合并转发标题：@作者 描述 #标签，空字段自动省略。
@@ -96,7 +144,7 @@ export const makeForwardMsgBatched = async (e, msgs, dec, limit = MAX_FORWARD_ME
     const batchLabel = total > 1 ? `${batchName} (${i + 1}/${total})` : null
     const title = options.titleOnce ? (i === 0 ? dec : undefined) : (batchLabel ? batchLabel : dec)
     const messages = options.titleOnce && batchLabel ? [batchLabel, ...chunk] : chunk
-    result.push(await common.makeForwardMsg(e, messages, title))
+    result.push(await toForwardElement(e, buildForwardNodes(e, messages, title)))
   }
   return result
 }
