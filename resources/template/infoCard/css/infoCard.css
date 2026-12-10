@@ -755,6 +755,11 @@ body.dark-mode .ic-tmeta {
   margin-left: calc(var(--ic-col, 520px) + 36px);
 }
 
+/* 简介只溢出少量行时不绕排：整段留在右栏，避免最后几行突然前移打断阅读 */
+.ic-bento.is-portrait.is-desc-beside .ic-desc {
+  margin-left: calc(var(--ic-col, 520px) + 36px);
+}
+
 
 
 .ic-bento.is-portrait .bento-main.has-brand {
