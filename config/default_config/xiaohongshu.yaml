@@ -11,8 +11,14 @@ sendContent:
   - image
   - video
 
-# 小红书评论数量（后续评论图使用）
+# 小红书评论数量，填 0 表示不发送评论图
 numcomment: 10
+
+# 次级评论（楼中楼）每条主评论拉取的回复数量，0 表示不拉取
+subCommentLimit: 3
+
+# 次级评论嵌套深度，0 表示不显示楼中楼；小红书仅支持一层回复
+subCommentDepth: 2
 
 # 视频画质偏好设置，adapt 为自动根据 maxAutoVideoSize 选择，hdr 为优先选择 HDR 高动态范围码流
 # 可选值：540p、720p、1080p、2k、4k、adapt、hdr

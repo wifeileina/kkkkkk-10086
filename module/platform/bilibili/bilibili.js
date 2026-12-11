@@ -6,9 +6,10 @@ import { getCachedData, setCachedData, runSingleFlightData, runSingleFlight } fr
 import { bilibiliApiUrls, DynamicType, AdditionalType, wbi_sign } from '@ikenxuan/amagi'
 import { getBilibiliData } from './api.js'
 import { burnDanmaku } from '../common/danmaku.js'
-import { bilibiliComments, checkCk, genParams } from './index.js'
+import { bilibiliComments, checkCk, genParams, fetchBilibiliSubReplies } from './index.js'
 import { formatBilibiliDynamicText, formatBilibiliVideoDescText, getHotBilibiliDanmaku } from './dynamicText.js'
 import { extractBilibiliArticleImages, formatBilibiliArticleBody } from './article.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
 import { buildLivePhotoMessages as buildCommonLivePhotoMessages, buildLivePhotoTipMessage } from '../common/livePhoto.js'
 import fs from 'fs'
 
@@ -56,6 +57,28 @@ const normalizeBiliCover = (url) => {
 const firstBiliImage = (list) => {
   const first = Array.isArray(list) ? list[0] : list
   return normalizeBiliCover(first?.image_src || first?.src || first?.url || first?.cover || '')
+}
+
+/**
+ * 渲染并发送 B 站评论图：条数取 numcomment，0 表示不发送。
+ * @param {*} e 消息事件
+ * @param {*} commentsData 评论接口原始数据
+ * @param {{ type?: string, shareUrl: string, imageLength?: string|number, shareurl?: string }} options
+ */
+const replyBilibiliCommentCard = async (e, commentsData, options = {}) => {
+  const limit = resolveCommentLimit(Config.bilibili.numcomment)
+  if (limit <= 0 || !commentsData) return
+  const replyMap = await fetchBilibiliSubReplies(commentsData)
+  const list = (bilibiliComments(commentsData.data, replyMap) || []).slice(0, limit)
+  if (!list.length) return
+  await e.reply(await Render('bilibili/comment', {
+    Type: options.type || '动态',
+    CommentsData: list,
+    CommentLength: String(list.length),
+    share_url: options.shareUrl,
+    ImageLength: options.imageLength ?? '',
+    shareurl: options.shareurl || '动态分享链接'
+  }))
 }
 
 /** 动态/专栏作者信息转信息图字段 */
@@ -502,7 +525,10 @@ export class Bilibili extends Base {
               oid: infoData.data.data.aid.toString(),
               typeMode: 'strict'
             })
-            const commentsdata = Config.bilibili.numcomment && Config.bilibili.numcomment > 0 && bilibiliComments(commentsData.data)
+            const commentLimit = resolveCommentLimit(Config.bilibili.numcomment)
+            const commentsdata = commentLimit > 0
+              ? (bilibiliComments(commentsData.data, await fetchBilibiliSubReplies(commentsData)) || []).slice(0, commentLimit)
+              : []
             if (commentsdata?.length) {
               img = await Render('bilibili/comment', {
                 Type: '视频',
@@ -756,17 +782,11 @@ export class Bilibili extends Base {
                 }
               }
 
-              if (hasBilibiliContent('comment') && commentsData) {
-                const commentsdata = bilibiliComments(commentsData.data)
-                img = await Render('bilibili/comment', {
-                  Type: '动态',
-                  CommentsData: commentsdata,
-                  CommentLength: String(commentsdata?.length || 0),
-                  share_url: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
-                  ImageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片',
-                  shareurl: '动态分享链接'
+              if (hasBilibiliContent('comment')) {
+                await replyBilibiliCommentCard(this.e, commentsData, {
+                  shareUrl: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
+                  imageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片'
                 })
-                await this.e.reply(img)
               }
 
               if ('topic' in dynamicInfo.data.data.item.modules.module_dynamic && dynamicInfo.data.data.item.modules.module_dynamic.topic !== null) {
@@ -861,16 +881,10 @@ export class Bilibili extends Base {
                   saveKey: `dynamic-word-${dynamicInfo.data.data.item.id_str}`
                 }))
               }
-              Config.bilibili.numcomment && commentsData && await this.e.reply(
-                await Render('bilibili/comment', {
-                  Type: '动态',
-                  CommentsData: bilibiliComments(commentsData.data),
-                  CommentLength: String((bilibiliComments(commentsData.data)?.length) ? bilibiliComments(commentsData.data)?.length : 0),
-                  share_url: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
-                  ImageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片',
-                  shareurl: '动态分享链接'
-                })
-              )
+              await replyBilibiliCommentCard(this.e, commentsData, {
+                shareUrl: 'https://t.bilibili.com/' + dynamicInfo.data.data.item.id_str,
+                imageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片'
+              })
               break
             }
             /** 转发动态 */
@@ -980,16 +994,10 @@ export class Bilibili extends Base {
               if (dynamicInfo.data.data.item.modules.module_dynamic.major.type === 'MAJOR_TYPE_ARCHIVE') {
                 const bvid = dynamicInfo.data.data.item.modules.module_dynamic.major.archive.bvid
                 const INFODATA = await getBilibiliData('单个视频作品数据', '', { bvid, typeMode: 'strict' })
-                Config.bilibili.numcomment && commentsData && await this.e.reply(
-                  await Render('bilibili/comment', {
-                    Type: '动态',
-                    CommentsData: bilibiliComments(commentsData.data),
-                    CommentLength: String((bilibiliComments(commentsData.data)?.length || 0)),
-                    share_url: 'https://www.bilibili.com/video/' + bvid,
-                    ImageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片',
-                    shareurl: '动态分享链接'
-                  })
-                )
+                await replyBilibiliCommentCard(this.e, commentsData, {
+                  shareUrl: 'https://www.bilibili.com/video/' + bvid,
+                  imageLength: dynamicInfo.data.data.item.modules?.module_dynamic?.major?.draw?.items?.length || '动态中没有附带图片'
+                })
 
                 const videoStat = INFODATA.data.data.stat || {}
                 await this.e.reply(await renderBilibiliInfoCard({

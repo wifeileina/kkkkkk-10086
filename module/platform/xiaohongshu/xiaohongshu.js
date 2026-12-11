@@ -11,6 +11,8 @@ import { pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analy
 import { canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, overLimitTipSuffix, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage } from '../../utils/ParsePermission.js'
 import { buildLivePhotoMessages, buildLivePhotoTipMessage, pickXiaohongshuImageUrl } from './livePhoto.js'
 import { buildXiaohongshuEmojiList, buildXiaohongshuText } from './comments.js'
+import { fetchXiaohongshuComments } from './commentApi.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
 import { isImageFileSendMode, buildMediaName, sendMediaFiles, buildQualityLabel } from '../../utils/FileSend.js'
 import { xiaohongshuSign, createBoundXiaohongshuFetcher } from '@ikenxuan/amagi'
 
@@ -66,6 +68,12 @@ const getNoteCard = (noteResponse) => noteResponse?.data?.data?.items?.[0]?.note
 const normalizeSendContent = () => Array.isArray(Config.xiaohongshu.sendContent) ? Config.xiaohongshu.sendContent : []
 
 const formatCount = (value) => value ?? 0
+
+/** 次级评论数值配置：未填时用默认值，0 保留为 0 */
+const resolveSubConfig = (value, fallback) => {
+  const num = Number(value)
+  return Number.isFinite(num) ? Math.max(0, Math.trunc(num)) : fallback
+}
 
 // 码流分组优先级：登录态 EF5/EF4/EF7/EF6，游客态 h265/h264/h266/av1
 const CODEC_GROUP_PRIORITY = ['EF5', 'h265', 'EF4', 'h264', 'EF7', 'h266', 'EF6', 'av1']
@@ -344,7 +352,7 @@ const normalizeUser = (user = {}) => ({
 })
 
 const buildRenderComments = (comments, emojiData) => {
-  const limit = Math.max(1, Number(Config.xiaohongshu.numcomment || 5))
+  const limit = resolveCommentLimit(Config.xiaohongshu.numcomment)
   return (Array.isArray(comments) ? comments : [])
     .map(comment => ({ ...comment, show_tags: normalizeTagNames(comment.show_tags) }))
     .sort((a, b) => Number(b.show_tags.includes('user_top')) - Number(a.show_tags.includes('user_top')))
@@ -362,16 +370,21 @@ const buildRenderComments = (comments, emojiData) => {
       pictures: (Array.isArray(comment.pictures) ? comment.pictures : [])
         .map(picture => ({ url_default: pickCommentPictureUrl(picture) }))
         .filter(picture => picture.url_default),
-      sub_comments: (Array.isArray(comment.sub_comments) ? comment.sub_comments : []).slice(0, 3).map(item => ({
-        id: item.id || item.comment_id || `${item.user_info?.user_id || 'user'}-${item.create_time || Date.now()}`,
-        user_info: normalizeUser(item.user_info),
-        content: buildXiaohongshuText(item.content, emojiData, item.at_users),
-        create_time: formatTime(item.create_time),
-        ip_location: item.ip_location || '',
-        like_count: formatCount(item.like_count),
-        liked: Boolean(item.liked),
-        show_tags: normalizeTagNames(item.show_tags)
-      }))
+      sub_comments: (Array.isArray(comment.sub_comments) ? comment.sub_comments : [])
+        .slice(0, resolveSubConfig(Config.xiaohongshu.subCommentLimit, 3))
+        .map(item => ({
+          id: item.id || item.comment_id || `${item.user_info?.user_id || 'user'}-${item.create_time || Date.now()}`,
+          user_info: normalizeUser(item.user_info),
+          content: buildXiaohongshuText(item.content, emojiData, item.at_users),
+          create_time: formatTime(item.create_time),
+          ip_location: item.ip_location || '',
+          like_count: formatCount(item.like_count),
+          liked: Boolean(item.liked),
+          show_tags: normalizeTagNames(item.show_tags),
+          pictures: (Array.isArray(item.pictures) ? item.pictures : [])
+            .map(picture => ({ url_default: pickCommentPictureUrl(picture) }))
+            .filter(picture => picture.url_default)
+        }))
     }))
 }
 
@@ -552,15 +565,29 @@ export class Xiaohongshu extends Base {
       markInfoGraphicSent(this.e, card.note_id || data.note_id)
     }
 
-    if (sendContent.includes('comment')) {
-      const commentData = await xhsFetcher.fetchNoteComments({
-        typeMode: 'strict',
-        note_id: data.note_id,
-        xsec_token: data.xsec_token || ''
-      })
-      const comments = commentData?.data?.data?.comments || []
+    if (sendContent.includes('comment') && resolveCommentLimit(Config.xiaohongshu.numcomment) > 0) {
+      const commentCount = Number(card.interact_info?.comment_count) || 0
+      const commentLimit = resolveCommentLimit(Config.xiaohongshu.numcomment)
+      let comments = []
+      let commentFailed = false
+      try {
+        // 直连评论接口（插件自建签名），失败时才提示，避免把接口错误当成「没有评论」
+        comments = await fetchXiaohongshuComments({
+          noteId: data.note_id,
+          xsecToken: data.xsec_token || '',
+          cookie: xhsCookie || '',
+          limit: commentLimit,
+          subLimit: resolveSubConfig(Config.xiaohongshu.subCommentLimit, 3),
+          subDepth: resolveSubConfig(Config.xiaohongshu.subCommentDepth, 2),
+          timeout: Config.request?.timeout || 15000
+        })
+      } catch (error) {
+        commentFailed = true
+        logger.warn(`[小红书] 评论获取失败: ${error?.message || error}`)
+      }
+
       if (!comments.length) {
-        await this.e.reply('这个笔记没有评论 ~')
+        await this.e.reply(commentFailed && commentCount > 0 ? '评论获取失败，请稍后重试 ~' : '这个笔记没有评论 ~')
       } else {
         const commentListImg = await Render('xiaohongshu/comment', {
           Type: card.video ? '视频' : '图文',

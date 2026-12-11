@@ -1,12 +1,13 @@
 import { Base, Config, UploadRecord, Networks, Render, Common, downloadFile, downloadVideo, uploadFile, baseHeaders, processImageUrl, makeForwardMsg, makeForwardMsgBatched, buildForwardTitle, getRemoteFileSize, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, isImageFileSendMode, buildMediaName, sendMediaFiles, shouldArchiveMedia, getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage, buildQualityLabel, pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analyzeCoverTone, buildSizeHint, fitTitleFor, pickInfoQuote, pickInfoCardAvatar, pickCartethyiaLine } from '../../utils/index.js'
 import { getCachedData, setCachedData, runSingleFlightData } from '../../utils/ResourceCache.js'
-import { getFirstUrl, getDouyinQualityHeight, getDouyinQualityRatio, getDouyinMusicUrl, getDouyinLiveVideoUrl } from './utils.js'
+import { getFirstUrl, getDouyinQualityHeight, getDouyinQualityRatio, getDouyinMusicUrl, getDouyinLiveVideoUrl, isDouyinClipVideo, getDouyinClipVideoUrl } from './utils.js'
 import { parseDouyinViaSharePage } from './sharePage.js'
 import { fetchDouyinDetailViaBrowser } from './webapi.js'
 import { markdown } from '@karinjs/md-html'
 import { burnDanmaku } from '../common/danmaku.js'
 import { buildLivePhotoMessages, buildLivePhotoTipMessage } from '../common/livePhoto.js'
 import { douyinComments } from './index.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
 import { getDouyinWorkCoverUrl, isDouyinArticle, isDouyinVideo, parseJsonSafely } from './workType.js'
 import fs from 'fs'
 
@@ -56,6 +57,26 @@ const hasDouyinContent = (key) => Array.isArray(Config.douyin.sendContent) && Co
 const pushRenderedMessages = (list, rendered) => {
   if (Array.isArray(rendered)) list.push(...rendered)
   else list.push(rendered)
+}
+
+/**
+ * 下载图集内插入的独立视频片段，并按普通视频构造消息（不参与实况合成）。
+ * 下载失败返回 null，由调用方回退成静态图。
+ */
+const buildDouyinClipVideo = async (item, headers, nameParts, index, total) => {
+  const clipUrl = getDouyinClipVideoUrl(item)
+  if (!clipUrl) return null
+  const clipFile = await downloadFile(clipUrl, { title: `Douyin_tmp_V_${Date.now()}.mp4`, headers })
+  if (!clipFile?.filepath) return null
+  return {
+    file: clipFile,
+    message: segment.video(Config.upload.videoSendMode === 'base64'
+      ? `base64://${fs.readFileSync(clipFile.filepath).toString('base64')}`
+      : `file://${clipFile.filepath}`),
+    fileItem: isImageFileSendMode()
+      ? { source: clipFile.filepath, baseName: buildMediaName({ ...nameParts, index, total, style: 'media' }), ext: '.mp4' }
+      : null
+  }
 }
 
 const normalizeForwardText = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
@@ -422,8 +443,6 @@ export class DouYin extends Base {
             setCachedData(dataKey, shareData)
             return shareData
           })
-          // 数据来源标记（多群并发单飞时仍能正确识别降级数据；降级链路不提供评论接口）
-          const usedSharePage = VideoData?._source === 'sharePage' || VideoData?._source === 'browser'
           if (VideoData.data.aweme_detail === null) {
             throw new Error('获取作品详情失败，可能是因为该作品已被删除或设置为私密。')
           }
@@ -447,19 +466,23 @@ export class DouYin extends Base {
             const tierMsg = await this.e?.reply?.(text)
             return { type: 'douyin_tier_selection', aweme_id: data.aweme_id, tiers: selectable, tierMessageId: tierMsg?.message_id }
           }
-          // 降级时评论数据置空（分享页不提供评论接口），避免重复请求失败的 Web API
-          const CommentsData = usedSharePage
+          // 评论走 Web 接口，与作品详情是否降级（浏览器/分享页）无关
+          const commentLimit = resolveCommentLimit(Config.douyin.numcomment)
+          const CommentsData = commentLimit <= 0
             ? { data: { comments: [] } }
             : await runSingleFlightData(`${dataKey}:comments`, async () => {
               const cached = getCachedData(`${dataKey}:comments`)
               if (cached) return cached
               const fresh = await this.amagi.getDouyinData('评论数据', {
                 aweme_id: data.aweme_id,
-                number: Config.douyin.numcomment,
+                number: commentLimit,
                 typeMode: 'strict'
               })
               setCachedData(`${dataKey}:comments`, fresh)
               return fresh
+            }).catch((error) => {
+              logger.warn(`[抖音] 评论获取失败: ${error?.message || error}`)
+              return null
             })
           this.is_slides = VideoData.data.aweme_detail.is_slides === true
           let g_video_url = ''
@@ -524,6 +547,28 @@ export class DouYin extends Base {
                       continue
                     }
 
+                    // 图集内插入的独立视频片段：按普通视频发送，不能当实况合成
+                    if (isDouyinClipVideo(imageItem)) {
+                      const clipVideo = await buildDouyinClipVideo(imageItem, {
+                        ...this.headers,
+                        Referer: 'https://www.douyin.com/',
+                        Cookie: ''
+                      }, nameParts, index, images.length)
+                      if (clipVideo) {
+                        temp.push(clipVideo.file)
+                        processedImages.push(clipVideo.message)
+                        if (clipVideo.fileItem) fileItems.push(clipVideo.fileItem)
+                        continue
+                      }
+                      // 下载失败时退回静态图，避免误进实况合成
+                      const fallbackUrl = await processImageUrl(
+                        imageItem.url_list?.[2] || imageItem.url_list?.[1] || imageItem.url_list?.[0] || '',
+                        g_title, index, { Referer: 'https://www.douyin.com/', Cookie: Config.cookies.douyin || '' }
+                      )
+                      processedImages.push(segment.image(fallbackUrl))
+                      continue
+                    }
+
                     const livePhoto = await buildLivePhotoMessages({
                       platform: 'douyin',
                       staticUrl: imageItem.url_list?.[0] || imageItem.url_list?.[2] || imageItem.url_list?.[1],
@@ -538,7 +583,7 @@ export class DouYin extends Base {
                       bgmPath: liveimgbgm?.filepath,
                       mergeMode,
                       context: bgmContext,
-                      loopCount: imageItem.clip_type === 4 ? 1 : 3
+                      loopCount: 3
                     })
                     bgmContext = livePhoto.context || bgmContext
                     temp.push(...livePhoto.tempFiles)
@@ -692,6 +737,28 @@ export class DouYin extends Base {
                     return []
                   }
 
+                  // 合辑内插入的独立视频片段：按普通视频发送，不能当实况合成
+                  if (isDouyinClipVideo(item)) {
+                    const clipVideo = await buildDouyinClipVideo(item, {
+                      ...this.headers,
+                      Referer: 'https://www.douyin.com/',
+                      Cookie: ''
+                    }, buildDouyinNameParts(VideoData.data.aweme_detail), index, images1.length)
+                    if (clipVideo) {
+                      temp.push(clipVideo.file)
+                      return [clipVideo.message]
+                    }
+                    // 下载失败时退回静态图，避免误进实况合成
+                    if (item.url_list?.[0]) {
+                      const fallbackUrl = await processImageUrl(item.url_list[0], g_title, index, {
+                        Referer: 'https://www.douyin.com/',
+                        Cookie: Config.cookies.douyin || ''
+                      })
+                      return [segment.image(fallbackUrl)]
+                    }
+                    return []
+                  }
+
                   const livePhoto = await buildLivePhotoMessages({
                     platform: 'douyin',
                     staticUrl: item.url_list?.[0] || item.url_list?.[2] || item.url_list?.[1],
@@ -706,7 +773,7 @@ export class DouYin extends Base {
                     bgmPath: liveimgbgm?.filepath,
                     mergeMode,
                     context: bgmContext,
-                    loopCount: item.clip_type === 4 ? 1 : 3
+                    loopCount: 3
                   })
                   bgmContext = livePhoto.context || bgmContext
                   temp.push(...livePhoto.tempFiles)
@@ -1202,33 +1269,30 @@ export class DouYin extends Base {
             await this.handleArticleWork(VideoData)
           }
 
-          if (hasDouyinContent('comment')) {
-            // 分享页降级时评论数据为空，直接提示，避免再请求可能失败的 Web API
-            if (usedSharePage) {
-              await this.e.reply('这个作品没有评论 ~')
+          if (hasDouyinContent('comment') && commentLimit > 0) {
+            const EmojiData = await this.amagi.getDouyinData('Emoji数据', { typeMode: 'strict' })
+            const list = Emoji(EmojiData.data)
+            const commentsArray = CommentsData ? await douyinComments(CommentsData, list) : null
+            if (!commentsArray?.jsonArray?.length) {
+              const total = Number(VideoData.data.aweme_detail.statistics?.comment_count) || 0
+              // 接口失败/降级取不到评论时，不能误报成「没有评论」
+              await this.e.reply(CommentsData && total <= 0 ? '这个作品没有评论 ~' : '评论获取失败，请稍后重试 ~')
             } else {
-              const EmojiData = await this.amagi.getDouyinData('Emoji数据', { typeMode: 'strict' })
-              const list = Emoji(EmojiData.data)
-              const commentsArray = await douyinComments(CommentsData, list)
-              if (!commentsArray?.jsonArray?.length) {
-                await this.e.reply('这个作品没有评论 ~')
-              } else {
-                const img = await Render('douyin/comment',
-                  {
-                    Type: isArticle ? '文章' : isVideo ? '视频' : this.is_slides ? '合辑' : '图集',
-                    CommentsData: commentsArray,
-                    CommentLength: Config.douyin.realCommentCount ? VideoData.data.aweme_detail.statistics.comment_count : commentsArray.jsonArray?.length ?? 0,
-                    share_url: this.is_mp4
-                      ? `https://aweme.snssdk.com/aweme/v1/play/?video_id=${VideoData.data.aweme_detail.video.play_addr.uri}&ratio=1080p&line=0`
-                      : VideoData.data.aweme_detail.share_url,
-                    Title: g_title,
-                    VideoSize: mp4size,
-                    VideoFPS: FPS,
-                    ImageLength: imagenum
-                  }
-                )
-                await this.e.reply(img)
-              }
+              const img = await Render('douyin/comment',
+                {
+                  Type: isArticle ? '文章' : isVideo ? '视频' : this.is_slides ? '合辑' : '图集',
+                  CommentsData: commentsArray,
+                  CommentLength: Config.douyin.realCommentCount ? VideoData.data.aweme_detail.statistics.comment_count : commentsArray.jsonArray?.length ?? 0,
+                  share_url: this.is_mp4
+                    ? `https://aweme.snssdk.com/aweme/v1/play/?video_id=${VideoData.data.aweme_detail.video.play_addr.uri}&ratio=1080p&line=0`
+                    : VideoData.data.aweme_detail.share_url,
+                  Title: g_title,
+                  VideoSize: mp4size,
+                  VideoFPS: FPS,
+                  ImageLength: imagenum
+                }
+              )
+              await this.e.reply(img)
             }
           }
           return true

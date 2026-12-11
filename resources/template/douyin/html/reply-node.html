@@ -1,0 +1,32 @@
+<div class="reply-node{{if children && children.length}} has-children{{/if}}">
+  <div class="reply-row">
+    <span class="reply-avatar-box">
+      <img src="{{userimageurl}}" class="reply-avatar" />
+    </span>
+    <div class="reply-content">
+      <div class="reply-user">
+        <span>{{nickname}}</span>
+        {{if label_text}}<div class="Z3o6vw6l author-label">{{label_text}}</div>{{/if}}
+        {{if reply_to_username}}<span class="reply-to">回复 @{{reply_to_username}}</span>{{/if}}
+      </div>
+      <div class="comment-text">{{@text}}</div>
+      {{if (commentimage || sticker) != null}}
+      <div class="comment-imgbox{{if !commentimage && sticker}} sticker{{/if}}">
+        <img class="comment-imgbox_1" src="{{commentimage || sticker}}" />
+      </div>
+      {{/if}}
+      <div class="reply-meta">
+        <span>{{create_time}}</span>
+        <span>{{ip_label}}</span>
+        <span>赞 {{digg_count}}</span>
+      </div>
+    </div>
+  </div>
+  {{if children && children.length}}
+  <div class="reply-children">
+    {{each children child}}
+      {{include __tpl child}}
+    {{/each}}
+  </div>
+  {{/if}}
+</div>

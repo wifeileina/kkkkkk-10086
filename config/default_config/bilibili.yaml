@@ -12,14 +12,14 @@ sendContent:
   - comment
   - dynamic
 
-# B站评论数量，设置接口返回的评论数量，范围1~无限条
+# B站评论数量，设置接口返回的评论数量，范围 0~无限条；填 0 表示不发送评论图
 numcomment: 5
 
 # 评论图是否显示真实评论数量，关闭则显示解析到的评论数量
 realCommentCount: false
 
-# 是否收集评论区的图片
-commentImageCollection: true
+# 每条评论最多展示的楼中楼回复数；填 0 表示不展示楼中楼
+subCommentLimit: 3
 
 # 解析视频是否优先保内容，true为优先保证上传将使用最低分辨率，false则使用自定义画质偏好
 videopriority: false

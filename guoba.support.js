@@ -327,7 +327,6 @@ const schemas = [
   num('douyin.subCommentLimit', '次级评论请求数量', 0, 100, '条'),
   num('douyin.subCommentDepth', '次级评论嵌套深度', 0, 10, '层'),
   sw('douyin.realCommentCount', '显示真实评论数量'),
-  sw('douyin.commentImageCollection', '收集评论区图片'),
   sw('douyin.sendHDrecord', '图集 BGM 使用高清语音'),
   sw('douyin.autoResolution', '自动解析分辨率'),
   radio('douyin.liveImageMergeMode', 'Live 图 BGM 合并模式', [
@@ -376,8 +375,8 @@ const schemas = [
   sw('bilibili.limitVideoSize', '发送上限', '开启后超过上限的视频不发送；关闭后仍按上限自动下探画质，超限时继续发送'),
   num('bilibili.maxAutoVideoSize', '发送上限', 0, 9999, 'MB'),
   num('bilibili.numcomment', '评论解析数量', 0, 9999, '条'),
+  num('bilibili.subCommentLimit', '每条评论楼中楼数量', 0, 100, '条'),
   sw('bilibili.realCommentCount', '显示真实评论数量'),
-  sw('bilibili.commentImageCollection', '收集评论区图片'),
   radio('bilibili.loginPerm', '扫码登录权限', permissionOptions),
   radio('bilibili.imageLayout', '图文动态布局', [
     option('自动', 'auto'),
@@ -419,6 +418,8 @@ const schemas = [
   sw('xiaohongshu.switch', '小红书解析开关', '受总开关影响'),
   select('xiaohongshu.sendContent', '发送内容', sendContentOptions, '', true),
   num('xiaohongshu.numcomment', '评论解析数量', 0, 9999, '条'),
+  num('xiaohongshu.subCommentLimit', '次级评论请求数量', 0, 100, '条'),
+  num('xiaohongshu.subCommentDepth', '次级评论嵌套深度', 0, 10, '层'),
   radio('xiaohongshu.videoQuality', '视频画质偏好', xiaohongshuQualityOptions),
   sw('xiaohongshu.limitVideoSize', '发送上限', '开启后超过上限的视频不发送；关闭后仍按上限自动下探画质，超限时继续发送'),
   num('xiaohongshu.maxAutoVideoSize', '发送上限', 0, 9999, 'MB'),

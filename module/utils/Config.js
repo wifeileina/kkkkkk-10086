@@ -332,7 +332,6 @@ class Cfg {
    * console.log(douyinConfig.switch)        // 访问抖音解析开关
    * console.log(douyinConfig.sendContent)    // 访问抖音解析发送内容
    * console.log(douyinConfig.numcomment)     // 访问评论数量设置
-   * console.log(douyinConfig.commentImageCollection) // 访问评论区图片收集设置
    * console.log(douyinConfig.liveImageMergeMode)     // 访问 Live 图 BGM 合并模式
    * console.log(douyinConfig.sendHDrecord)   // 访问高清语音设置
    * console.log(douyinConfig.push)           // 访问推送配置

@@ -21,3 +21,19 @@ export const getDouyinData = async (method, arg1, arg2) => {
   const { cookie, options } = normalizeArgs(arg1, arg2)
   return await douyinFetcher[fetcherMethod](options, cookie, buildRequestConfig())
 }
+
+/**
+ * 获取抖音评论的子评论列表。
+ * @param {{ aweme_id: string, comment_id: string, number: number }} params
+ * @param {string} [cookie]
+ * @returns {Promise<any>}
+ */
+export const getDouyinCommentReplies = async (params, cookie = '') => {
+  if (typeof douyinFetcher.fetchCommentReplies !== 'function') {
+    throw new Error('当前 amagi 版本不支持获取抖音子评论')
+  }
+  return await douyinFetcher.fetchCommentReplies({
+    ...params,
+    typeMode: 'strict'
+  }, cookie, buildRequestConfig())
+}

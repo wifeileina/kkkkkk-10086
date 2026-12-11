@@ -4,8 +4,8 @@ switch: true
 # 该平台在 bot 内的解析并发数，超出后在该平台队列内排队
 parseConcurrency: 2
 
-# 快手评论解析
+# 快手评论解析：关闭后不再发送评论图
 comment: true
 
-# 快手评论数量，范围1~30条
+# 快手评论数量，范围 0~30 条；填 0 表示不发送评论图
 numcomment: 5

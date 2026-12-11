@@ -82,19 +82,22 @@ export default class KuaiShou extends Base {
     const videoheaders = await new Networks({ url: video_url, headers: this.headers }).getHeaders()
     const Size = videoheaders['content-length'] ? parseInt(videoheaders['content-length'], 10) : 0
     const videoSizeInMB = (Size / (1024 * 1024)).toFixed(2)
-    const img = await Render.render(
-      'kuaishou/comment',
-      {
-        Type: '视频',
-        viewCount: videoDetail.photo.viewCount,
-        CommentsData,
-        CommentLength: String(CommentsData?.length ? CommentsData.length : 0),
-        share_url: video_url,
-        VideoSize: videoSizeInMB,
-        likeCount: videoDetail.photo.likeCount,
+    // 评论图开关与条数都由配置决定：关闭或无评论时不渲染
+    if (Config.kuaishou.comment !== false && CommentsData?.length) {
+      const img = await Render(
+        'kuaishou/comment',
+        {
+          Type: '视频',
+          viewCount: videoDetail.photo.viewCount,
+          CommentsData,
+          CommentLength: String(CommentsData?.length ? CommentsData.length : 0),
+          share_url: video_url,
+          VideoSize: videoSizeInMB,
+          likeCount: videoDetail.photo.likeCount
         }
-    )
-    await this.e.reply(img)
+      )
+      await this.e.reply(img)
+    }
     await downloadVideo(this.e, {
       video_url,
       title: {

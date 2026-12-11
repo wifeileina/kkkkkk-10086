@@ -3,7 +3,7 @@ import { cleanOldDynamicCache, douyinDB } from '../../db/index.js'
 import { getDouyinID, douyinProcessVideos } from './index.js'
 import { buildLivePhotoMessages, buildLivePhotoTipMessage } from '../common/livePhoto.js'
 import { getDouyinWorkCoverUrl, isDouyinArticle, isDouyinImage, isDouyinVideo } from './workType.js'
-import { getDouyinMusicUrl, getDouyinLiveVideoUrl } from './utils.js'
+import { getDouyinMusicUrl, getDouyinLiveVideoUrl, isDouyinClipVideo, getDouyinClipVideoUrl } from './utils.js'
 
 /**
  * @typedef {import('@ikenxuan/amagi').ApiResponse} ApiResponse
@@ -370,6 +370,22 @@ export class DouYinpush extends Base {
 
                   try {
                     for (const [imageIndex, item] of (Detail_Data.images || []).entries()) {
+                      // 图集内插入的独立视频片段：按普通视频发送，不能当实况合成
+                      if (isDouyinClipVideo(item)) {
+                        const clipUrl = getDouyinClipVideoUrl(item)
+                        const clipFile = clipUrl
+                          ? await downloadFile(clipUrl, {
+                            title: `Douyin_tmp_V_${Date.now()}.mp4`,
+                            headers: douyinBaseHeaders
+                          })
+                          : null
+                        if (clipFile?.filepath) {
+                          temp.push(clipFile)
+                          imageres.push(segment.video(`file://${clipFile.filepath}`))
+                          continue
+                        }
+                      }
+
                       if ((item.clip_type ?? 2) !== 2) {
                         const livePhoto = await buildLivePhotoMessages({
                           platform: 'douyin',
@@ -381,7 +397,7 @@ export class DouYinpush extends Base {
                           bgmPath: liveimgbgm?.filepath,
                           mergeMode,
                           context: bgmContext,
-                          loopCount: item.clip_type === 4 ? 1 : 3
+                          loopCount: 3
                         })
                         bgmContext = livePhoto.context || bgmContext
                         temp.push(...livePhoto.tempFiles)

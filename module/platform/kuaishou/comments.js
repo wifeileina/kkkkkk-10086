@@ -1,4 +1,5 @@
 import Config from '../../utils/Config.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
 
 /**
  *
@@ -52,9 +53,10 @@ export default async function comments (data, emojidata) {
     }
   }
 
+  const emojis = Array.isArray(emojidata) ? emojidata : []
   for (const item1 of jsonArray) {
     // 遍历emojidata中的每个元素
-    for (const item2 of emojidata) {
+    for (const item2 of emojis) {
       // 如果jsonArray中的text包含在emojidata中的name中
       if (item1.text.includes(item2.name)) {
         // 检查是否存在中括号
@@ -68,7 +70,8 @@ export default async function comments (data, emojidata) {
     }
   }
   // 从数组前方开始保留 Config.kuaishou.numcomment 条评论，自动移除数组末尾的评论
-  const limit = Config.kuaishou.numcomment || 5
+  const limit = resolveCommentLimit(Config.kuaishou.numcomment)
+  if (limit <= 0) return []
   return jsonArray.slice(0, Math.min(jsonArray.length, limit))
 }
 

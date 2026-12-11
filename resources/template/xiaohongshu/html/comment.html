@@ -4,10 +4,13 @@
 {{/block}} {{block 'main'}}
 <div class="xhs-comment-page">
   <header>
-    <div>
-      <div class="brand">小红书评论</div>
-      <h1>{{Type}}笔记 · {{CommentLength}} 条评论</h1>
-      {{if ImageLength}}<p>图片数量 {{ImageLength}} 张</p>{{/if}}
+    <div class="svg_container">
+      <img class="brand-logo" src="{{_res_path}}image/xiaohongshu/logo.png" alt="小红书" />
+      <div class="work_info">
+        <div class="top-info">作品类型：{{Type}}</div>
+        <div class="top-info">评论数量：{{CommentLength}} 条</div>
+        {{if ImageLength}}<div class="top-info">图片数量：{{ImageLength}} 张</div>{{/if}}
+      </div>
     </div>
     <div class="qrcode-box">
       <div id="qrcode"></div>
@@ -39,8 +42,24 @@
         <section class="sub-comments">
           {{each item.sub_comments sub}}
           <div class="sub-comment">
-            <strong>{{sub.user_info.nickname}}</strong>
-            <span>{{sub.content}}</span>
+            <img class="sub-avatar" src="{{sub.user_info.image}}" alt="" />
+            <div class="sub-body">
+              <div class="sub-top">
+                <strong>{{sub.user_info.nickname}}</strong>
+                {{if sub.show_tags && sub.show_tags.length}}
+                <span>{{sub.show_tags.join(' / ')}}</span>
+                {{/if}}
+              </div>
+              <p>{{sub.content}}</p>
+              {{if sub.pictures && sub.pictures.length}}
+              <img class="comment-image" src="{{sub.pictures[0].url_default}}" alt="" />
+              {{/if}}
+              <div class="comment-meta">
+                <span>{{sub.create_time}}</span>
+                {{if sub.ip_location}}<span>{{sub.ip_location}}</span>{{/if}}
+                <span>赞 {{sub.like_count}}</span>
+              </div>
+            </div>
           </div>
           {{/each}}
         </section>

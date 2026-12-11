@@ -13,17 +13,14 @@ sendContent:
   - image
   - bgm
 
-# 抖音评论数量，范围1~无限条
+# 抖音评论数量，范围 0~无限条；填 0 表示不发送评论图
 numcomment: 5
 
-# 次级评论请求数量
+# 次级评论（楼中楼）每条主评论拉取的回复数量，0 表示不拉取
 subCommentLimit: 5
 
-# 次级评论嵌套深度
+# 次级评论嵌套深度，0 表示不显示楼中楼；超过该层级的回复会被折叠
 subCommentDepth: 3
-
-# 是否收集评论区的图片
-commentImageCollection: true
 
 # 合辑 Live 图 BGM 合并模式，可选值：continuous、independent
 liveImageMergeMode: continuous

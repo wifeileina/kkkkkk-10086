@@ -29,16 +29,36 @@ header {
   font-weight: 900;
 }
 
-h1 {
-  font-size: 56px;
-  line-height: 1.2;
-  margin: 14px 0 0;
+.brand-logo {
+  display: block;
+  height: auto;
+  width: 240px;
 }
 
-header p {
-  color: #777;
-  font-size: 26px;
-  margin: 12px 0 0;
+.svg_container {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+}
+
+.work_info {
+  column-gap: 64px;
+  display: grid;
+  grid-template-columns: max-content max-content;
+  margin: 18px 0 0;
+  padding-left: 12px;
+  row-gap: 2px;
+}
+
+.top-info {
+  color: #5b5448;
+  font-size: 28px;
+  letter-spacing: 1px;
+  padding: 3px 0;
+}
+
+body.dark-mode .top-info {
+  color: #c6c6c6;
 }
 
 .qrcode-box {
@@ -136,4 +156,135 @@ header p {
 .sub-comment strong {
   color: #777;
   margin-right: 10px;
+}
+
+/* ===== 嵌套评论：完整评论结构，仅缩进表示层级 ===== */
+.sub-comments {
+  background: transparent;
+  margin: 14px 0 0 46px;
+  padding: 0;
+}
+
+.sub-comment {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: 84px minmax(0, 1fr);
+  padding: 16px 0;
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.sub-avatar {
+  border-radius: 50%;
+  height: 84px;
+  object-fit: cover;
+  width: 84px;
+}
+
+.sub-top {
+  align-items: center;
+  display: flex;
+  gap: 12px;
+}
+
+.sub-comment .sub-top strong {
+  color: #7f7668;
+  font-size: 30px;
+  font-weight: 600;
+  margin: 0;
+}
+
+.sub-top span {
+  background: rgba(138, 101, 41, 0.1);
+  color: #8a6529;
+  font-size: 20px;
+  padding: 6px 10px;
+}
+
+.sub-body p {
+  font-size: 38px;
+  line-height: 1.45;
+  margin: 12px 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sub-body .comment-meta {
+  font-size: 24px;
+  margin-top: 14px;
+}
+
+/* ===== 信息图配色 ===== */
+body.light-mode .container {
+  background: #f4f1ea;
+  color: #26211a;
+}
+
+body.dark-mode .container {
+  background: #121212;
+  color: #f2f2f2;
+}
+
+.brand {
+  color: #8a6529;
+}
+
+header {
+  border-bottom-color: #e6dfd0;
+}
+
+body.dark-mode header {
+  border-bottom-color: #333333;
+}
+
+.comment {
+  border-bottom-color: #e6dfd0;
+}
+
+body.dark-mode .comment {
+  border-bottom-color: #333333;
+}
+
+.comment-top strong {
+  color: #7f7668;
+}
+
+.comment-top span {
+  background: rgba(138, 101, 41, 0.1);
+  color: #8a6529;
+}
+
+.comment-body p {
+  color: #5b5448;
+}
+
+body.dark-mode .comment-body p {
+  color: #c6c6c6;
+}
+
+.comment-meta {
+  color: #7f7668;
+}
+
+body.dark-mode .comment-meta {
+  color: #9c9c9c;
+}
+
+body.dark-mode .sub-comment .sub-top strong {
+  color: #9c9c9c;
+}
+
+body.dark-mode .sub-top span {
+  background: rgba(207, 207, 207, 0.1);
+  color: #cfcfcf;
+}
+
+/* ===== 表情包尺寸限制 ===== */
+/* 正文表情限制大小，主楼与子级使用同一尺寸 */
+.comment-body p img,
+.comment-body .sub-body p img {
+  max-height: 152px;
+  max-width: 152px;
+  vertical-align: middle;
 }

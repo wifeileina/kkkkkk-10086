@@ -1,14 +1,54 @@
-import { Common } from '../../utils/index.js'
+import { Common, Config } from '../../utils/index.js'
+import { getBilibiliCommentReplies } from './api.js'
+
+/**
+ * 子评论条数：未配置时默认 3 条，和 B 站网页展示一致；0 表示不展示楼中楼。
+ * @returns {number}
+ */
+const resolveSubReplyLimit = () => {
+  const raw = Number(Config.bilibili.subCommentLimit)
+  return Number.isFinite(raw) ? Math.max(0, Math.trunc(raw)) : 3
+}
+
+/**
+ * 批量拉取主评论下的子评论。
+ * 主评论接口只内联少量回复，需要按 root 单独请求才能拿到完整楼中楼。
+ * @param {*} commentsData 评论接口返回的 Result 包装
+ * @returns {Promise<Map<string, Array<any>>>} rpid -> 子评论列表
+ */
+export const fetchBilibiliSubReplies = async (commentsData) => {
+  const map = new Map()
+  const replies = commentsData?.data?.replies
+  const limit = resolveSubReplyLimit()
+  if (!Array.isArray(replies) || limit <= 0) return map
+  const cookie = Config.cookies.bilibili || ''
+  await Promise.all(replies.map(async (comment) => {
+    if (!comment?.rpid || !comment?.oid || !(Number(comment.rcount) > 0)) return
+    try {
+      const res = await getBilibiliCommentReplies({
+        oid: String(comment.oid),
+        type: Number(comment.type) || 1,
+        root: String(comment.rpid),
+        number: limit
+      }, cookie)
+      const list = res?.data?.data?.replies
+      if (Array.isArray(list) && list.length) map.set(String(comment.rpid), list.slice(0, limit))
+    } catch (error) {
+      logger.warn(`[B站] 获取评论 ${comment.rpid} 的子评论失败: ${error?.message || error}`)
+    }
+  }))
+  return map
+}
 
 /**
  * 处理B站评论数据，提取并格式化评论信息
  * @param {Object} commentsData - 评论数据对象
  * @param {number} commentsData.code - 返回码
  * @param {Object} commentsData.data - 评论数据
- * @param {*} commentsData.data.replies - 评论列表
+ * @param {Map<string, Array<any>>} [replyMap] - 单独拉取的楼中楼数据
  * @returns {*} 处理后的评论数组，如果返回404则返回null
  */
-export function bilibiliComments(commentsData) {
+export function bilibiliComments(commentsData, replyMap = null) {
   if (!commentsData) return []
   let jsonArray = []
   if (commentsData.code === 404) {
@@ -34,6 +74,31 @@ export function bilibiliComments(commentsData) {
         ? commentsData.data.replies[i].content.pictures[0].img_src
         : null
     const members = commentsData.data.replies[i].content.members
+    // B 站评论接口只内联少量楼中楼，其余用 replyMap 补齐；原生不画连线，只做缩进
+    const inlineReplies = Array.isArray(commentsData.data.replies[i].replies) ? commentsData.data.replies[i].replies : []
+    const fetchedReplies = replyMap?.get(String(commentsData.data.replies[i].rpid)) || []
+    const mergedReplies = [...inlineReplies]
+    const seenReplyIds = new Set(mergedReplies.map(reply => String(reply.rpid || reply.rpid_str || '')))
+    for (const reply of fetchedReplies) {
+      const replyId = String(reply.rpid || reply.rpid_str || '')
+      if (replyId && seenReplyIds.has(replyId)) continue
+      if (replyId) seenReplyIds.add(replyId)
+      mergedReplies.push(reply)
+    }
+    const subReplies = mergedReplies.map((reply) => {
+      const subEmote = reply.content?.emote
+      let subMessage = reply.content?.message || ''
+      if (subMessage && subEmote) subMessage = emoteToUrl(subMessage, subEmote)
+      return {
+        uname: reply.member?.uname || '',
+        avatar: reply.member?.avatar || '',
+        message: subMessage,
+        ctime: getRelativeTimeFromTimestamp(reply.ctime),
+        location: reply.reply_control?.location?.replace('IP属地：', '') || '',
+        like: reply.like > 10000 ? (reply.like / 10000).toFixed(1) + 'w' : reply.like,
+        img_src: reply.content?.pictures?.[0]?.img_src || null
+      }
+    })
 
     const obj = {
       id: i + 1,
@@ -49,7 +114,8 @@ export function bilibiliComments(commentsData) {
       location,
       like,
       icon_big_vip: vipstatus === 1 ? 'https://i0.hdslb.com/bfs/seed/jinkela/short/user-avatar/big-vip.svg' : null,
-      members
+      members,
+      replies: subReplies
     }
 
     jsonArray.push(obj)

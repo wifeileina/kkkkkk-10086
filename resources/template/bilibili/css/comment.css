@@ -325,12 +325,12 @@ img:not([src]) {
 }
 
 .qrcode {
-  margin-top: 80px;
+  margin-top: 0;
 }
 
 .qrcode_text {
-  font-size: 45px;
-  margin-top: 20px;
+  font-size: 28px;
+  margin-top: 12px;
   /* 调整垂直间距 */
 }
 
@@ -443,4 +443,183 @@ body.dark-mode .comment-imgbox {
   object-fit: cover;
   -webkit-box-shadow: 0px 10px 20px 0px #96969642;
   box-shadow: 0px 10px 20px 0px #96969642;
+}
+
+/* ===== 嵌套评论：完整评论结构，仅缩进表示层级 ===== */
+.user-info {
+  margin-bottom: 14px;
+}
+
+.sub-reply-list {
+  margin: 14px 0 0 30px;
+  padding-left: 26px;
+}
+
+.sub-reply {
+  display: flex;
+  padding: 18px 0;
+}
+
+.sub-reply-avatar {
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  margin-right: 26px;
+  flex-shrink: 0;
+  object-fit: cover;
+  background: url('https://i0.hdslb.com/bfs/face/member/noface.jpg');
+}
+
+.sub-reply-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.sub-reply-user {
+  font-size: 50px;
+  color: #888;
+  margin-bottom: 8px;
+}
+
+.sub-reply-body .comment-text {
+  font-size: 60px;
+}
+
+.sub-reply-meta {
+  display: flex;
+  gap: 34px;
+  margin-top: 14px;
+  font-size: 45px;
+  letter-spacing: 1px;
+  color: #9a9a9a;
+}
+
+/* ===== 信息图配色 ===== */
+html,
+body.light-mode {
+  background: #f4f1ea;
+}
+
+body.dark-mode {
+  background: #121212;
+}
+
+body.light-mode .container {
+  background: #f4f1ea;
+  color: #26211a;
+}
+
+body.dark-mode .container {
+  background: #121212;
+  color: #f2f2f2;
+}
+
+body.light-mode .comment-text {
+  color: #5b5448;
+}
+
+body.dark-mode .comment-text {
+  color: #c6c6c6;
+}
+
+body.light-mode .user-info {
+  color: #7f7668;
+}
+
+body.dark-mode .user-info {
+  color: #9c9c9c;
+}
+
+body.light-mode .additional-info {
+  color: #7f7668;
+}
+
+body.dark-mode .additional-info {
+  color: #9c9c9c;
+}
+
+body.light-mode .top-info,
+body.light-mode .video_info_container {
+  color: #5b5448;
+}
+
+body.dark-mode .top-info,
+body.dark-mode .video_info_container {
+  color: #c6c6c6;
+}
+
+body.light-mode .sub-reply-user,
+body.light-mode .sub-reply-meta {
+  color: #7f7668;
+}
+
+body.dark-mode .sub-reply-user,
+body.dark-mode .sub-reply-meta {
+  color: #9c9c9c;
+}
+
+.Z3o6vw6l {
+  background: #efeade !important;
+  color: #8a6529 !important;
+}
+
+body.dark-mode .Z3o6vw6l {
+  background: #242424 !important;
+  color: #cfcfcf !important;
+}
+
+/* ---------- 顶部信息区：缩小 logo、信息两列重排 ---------- */
+.video_info_container {
+  max-width: 1200px;
+}
+
+.svg_container {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+
+.svg_container img {
+  height: auto;
+  margin-bottom: 0;
+  width: 240px;
+}
+
+.work_info {
+  column-gap: 64px;
+  display: grid;
+  grid-template-columns: max-content max-content;
+  margin: 18px 0 0;
+  row-gap: 2px;
+}
+
+.top-info {
+  font-size: 28px;
+  letter-spacing: 1px;
+  padding: 3px 0;
+  text-align: left;
+}
+/* ===== 表情包尺寸限制 ===== */
+/* 正文表情限制大小，主楼与子级使用同一尺寸 */
+.comment-text img {
+  max-height: 220px;
+  max-width: 220px;
+}
+
+/* 评论表情包（非评论照片）限制最大尺寸 */
+body.light-mode .comment-imgbox.sticker,
+body.dark-mode .comment-imgbox.sticker {
+  background: none;
+  box-shadow: none;
+  display: inline-flex;
+  margin: 16px 0;
+  width: auto;
+}
+
+.comment-imgbox.sticker .comment-imgbox_1 {
+  height: auto;
+  max-height: 640px;
+  max-width: 640px;
+  width: auto;
 }

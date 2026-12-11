@@ -30,9 +30,10 @@
 <div class="comment-container">
   {{each CommentsData.jsonArray val}}
 
-  <div class="comment">
-    <img src="{{val.userimageurl}}" class="user-avatar" />
-    <div class="comment-content">
+  <div class="comment{{if val.replyTree && val.replyTree.length}} has-replies{{/if}}">
+    <div class="comment-row">
+      <img src="{{val.userimageurl}}" class="user-avatar" />
+      <div class="comment-content">
       <div class="user-info">
         {{val.nickname}} {{if val.label_type == 1}}
         <div class="Z3o6vw6l author-label">作者</div>
@@ -42,7 +43,7 @@
       </div>
       <div class="comment-text">{{@val.text}}</div>
       {{if (val.commentimage || val.sticker) != null}}
-      <div class="comment-imgbox">
+      <div class="comment-imgbox{{if !val.commentimage && val.sticker}} sticker{{/if}}">
         <img class="comment-imgbox_1" src="{{val.commentimage || val.sticker}}" />
       </div>
       {{/if}}
@@ -74,14 +75,23 @@
           </div>
         </div>
       </div>
+
+      </div>
     </div>
+    {{if val.replyTree && val.replyTree.length}}
+    <div class="reply-list">
+      {{each val.replyTree node}}
+        {{include node.__tpl node}}
+      {{/each}}
+    </div>
+    {{/if}}
   </div>
   {{/each}}
 </div>
 <script>
   qrcode = new QRCode(document.getElementById('qrcode'), {
-    width: 600,
-    height: 600,
+    width: 280,
+    height: 280,
     colorDark: '{{useDarkTheme}}' === 'true' ? '#c3c3c3' : '#3a3a3a',
     colorLight: '{{useDarkTheme}}' === 'true' ? '#121212' : '#f4f4f4',
   })

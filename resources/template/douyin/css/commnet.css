@@ -375,12 +375,12 @@ body.dark-mode .handling_at {
 }
 
 .qrcode {
-  margin-top: 80px;
+  margin-top: 0;
 }
 
 .qrcode_text {
-  font-size: 45px;
-  margin-top: 20px;
+  font-size: 28px;
+  margin-top: 12px;
   /* 调整垂直间距 */
 }
 
@@ -493,4 +493,295 @@ body.dark-mode .user-avatar {
   object-fit: cover;
   -webkit-box-shadow: 0px 10px 20px 0px #ffffff1a;
   box-shadow: 0px 10px 20px 0px #ffffff1a;
+}
+
+/* ===== 嵌套评论：完整评论结构，连线表示层级归属 ===== */
+.comment {
+  display: block;
+  position: relative;
+}
+
+.comment-row {
+  display: flex;
+  position: relative;
+}
+
+/* 主楼头像下方接出竖线，连到回复列表顶部 */
+.comment.has-replies > .comment-row::after {
+  background: #e6dfd0;
+  bottom: 0;
+  content: '';
+  left: 91.75px;
+  position: absolute;
+  top: 187.5px;
+  width: 4px;
+}
+
+.reply-list {
+  margin-left: 150.75px;
+  margin-top: 0;
+}
+
+.reply-node {
+  padding: 18px 0;
+  position: relative;
+}
+
+.reply-row {
+  display: flex;
+  position: relative;
+}
+
+/* 有下一级时，从本条头像下方接出竖线到子级顶部（只作用于自己的 row） */
+.reply-node.has-children > .reply-row::after {
+  background: #e6dfd0;
+  bottom: 0;
+  content: '';
+  left: 53px;
+  position: absolute;
+  top: 110px;
+  width: 4px;
+}
+
+/* 本级竖线：串起同级回复；末端只连到自己的拐角，不再向下延伸 */
+.reply-node::before {
+  background: #e6dfd0;
+  content: '';
+  height: 100%;
+  left: -59px;
+  position: absolute;
+  top: 0;
+  width: 4px;
+}
+
+/* 末端（同级最后一个）的竖线只连到自己的拐角，不再向下延伸 */
+.reply-node:last-child::before {
+  height: 73px;
+}
+
+/* 分支连线：从竖线弯入本条回复头像 */
+.reply-node::after {
+  border-bottom: 4px solid #e6dfd0;
+  border-bottom-left-radius: 30px;
+  border-left: 4px solid #e6dfd0;
+  content: '';
+  height: 55px;
+  left: -59px;
+  position: absolute;
+  top: 18px;
+  width: 59px;
+}
+
+.reply-children {
+  margin-left: 112px;
+}
+
+.reply-avatar-box {
+  display: block;
+  flex-shrink: 0;
+  position: relative;
+}
+
+body.dark-mode .reply-node::before,
+body.dark-mode .reply-node.has-children > .reply-row::after,
+body.dark-mode .comment.has-replies > .comment-row::after {
+  background: #333333;
+}
+
+body.dark-mode .reply-node::after {
+  border-color: #333333;
+}
+
+.reply-avatar {
+  width: 110px;
+  height: 110px;
+  border-radius: 50%;
+  margin-right: 26px;
+  flex-shrink: 0;
+  object-fit: cover;
+}
+
+.reply-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.reply-user {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 50px;
+  color: #888;
+}
+
+.reply-user .reply-to {
+  font-size: 46px;
+  color: #9a9a9a;
+}
+
+.reply-content .comment-text {
+  margin-top: 10px;
+  font-size: 60px;
+}
+
+.reply-meta {
+  display: flex;
+  gap: 34px;
+  margin-top: 16px;
+  font-size: 45px;
+  letter-spacing: 1px;
+  color: #9a9a9a;
+}
+
+/* ===== 信息图配色 ===== */
+html,
+body.light-mode {
+  background: #f4f1ea;
+}
+
+body.dark-mode {
+  background: #121212;
+}
+
+body.light-mode .container {
+  background: #f4f1ea;
+  color: #26211a;
+}
+
+body.dark-mode .container {
+  background: #121212;
+  color: #f2f2f2;
+}
+
+body.light-mode .comment-text {
+  color: #5b5448;
+}
+
+body.dark-mode .comment-text {
+  color: #c6c6c6;
+}
+
+body.light-mode .user-info {
+  color: #7f7668;
+}
+
+body.dark-mode .user-info {
+  color: #9c9c9c;
+}
+
+body.light-mode .additional-info {
+  color: #7f7668;
+}
+
+body.dark-mode .additional-info {
+  color: #9c9c9c;
+}
+
+body.light-mode .top-info {
+  color: #5b5448;
+}
+
+body.dark-mode .top-info {
+  color: #c6c6c6;
+}
+
+body.light-mode .reply-user,
+body.light-mode .reply-meta {
+  color: #7f7668;
+}
+
+body.dark-mode .reply-user,
+body.dark-mode .reply-meta {
+  color: #9c9c9c;
+}
+
+.additional-info span,
+.reply-meta span {
+  color: inherit;
+}
+
+.author-label {
+  background: #efeade;
+  color: #8a6529;
+}
+
+body.dark-mode .author-label {
+  background: #242424;
+  color: #cfcfcf;
+}
+
+body.light-mode .status-label {
+  background: #efeade;
+  color: #8a6529;
+}
+
+body.dark-mode .status-label {
+  background: #242424;
+  color: #9c9c9c;
+}
+
+/* ---------- 顶部信息区：缩小 logo、信息两列重排 ---------- */
+.video_info_container {
+  max-width: 1200px;
+}
+
+.svg_container {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+}
+
+body.light-mode .logo,
+body.dark-mode .logo {
+  background-position: left center;
+  height: 112px;
+  position: static;
+  transform: none;
+  width: 240px;
+}
+
+.svg_container img {
+  height: auto;
+  margin-bottom: 0;
+  width: 240px;
+}
+
+.work_info {
+  column-gap: 64px;
+  display: grid;
+  grid-template-columns: max-content max-content;
+  margin: 18px 0 0;
+  row-gap: 2px;
+}
+
+.top-info {
+  font-size: 28px;
+  letter-spacing: 1px;
+  padding: 3px 0;
+  text-align: left;
+}
+/* ===== 表情包尺寸限制 ===== */
+/* 正文表情限制大小，主楼与子级使用同一尺寸 */
+.comment-text img {
+  max-height: 220px;
+  max-width: 220px;
+}
+
+/* 评论表情包（非评论照片）限制最大尺寸 */
+body.light-mode .comment-imgbox.sticker,
+body.dark-mode .comment-imgbox.sticker {
+  background: none;
+  box-shadow: none;
+  display: inline-flex;
+  margin: 16px 0;
+  width: auto;
+}
+
+.comment-imgbox.sticker .comment-imgbox_1 {
+  height: auto;
+  max-height: 640px;
+  max-width: 640px;
+  width: auto;
 }

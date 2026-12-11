@@ -1,5 +1,8 @@
 import { Common, Config, Networks, baseHeaders } from '../../utils/index.js'
-import { getDouyinData } from './api.js'
+import { getDouyinData, getDouyinCommentReplies } from './api.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
+import Version from '../../utils/Version.js'
+import { join } from 'node:path'
 import convert from 'heic-convert'
 
 /**
@@ -56,6 +59,106 @@ const processCommentEmojis = (text, emojiData) => {
  */
 
 /**
+ * 把接口返回的子评论整理成可渲染的扁平列表，并计算楼中楼层级。
+ * 抖音接口只给一层回复，靠 reply_to_reply_id 还原楼中楼关系。
+ * @param {Array<any>} replies 子评论
+ * @param {number} maxDepth 最大嵌套深度（配置 subCommentDepth）
+ * @param {any[]} emojidata 表情列表
+ * @returns {Array<any>}
+ */
+const buildReplyComments = (replies, maxDepth, emojidata) => {
+  if (!Array.isArray(replies) || !replies.length || maxDepth <= 0) return []
+  const nodes = replies.map((reply) => {
+    const text = String(reply.text || '')
+      .replace(/\n/g, '<br>')
+      .replace(/ {2,}/g, match => '&nbsp;'.repeat(match.length))
+    const image = reply.image_list?.[0]?.origin_url?.url_list?.[0] || null
+    const sticker = reply.sticker?.animate_url?.url_list?.[0] || null
+    return {
+      cid: reply.cid,
+      parentId: reply.reply_to_reply_id || '',
+      nickname: reply.user?.nickname || '',
+      userimageurl: reply.user?.avatar_thumb?.url_list?.[0] || '',
+      text: processCommentEmojis(text, emojidata),
+      digg_count: reply.digg_count,
+      ip_label: reply.ip_label || '未知',
+      create_time: getRelativeTimeFromTimestamp(reply.create_time),
+      reply_to_username: reply.reply_to_username || '',
+      label_text: reply.label_text || '',
+      commentimage: image,
+      sticker,
+      depth: 1
+    }
+  })
+  const map = new Map(nodes.map(node => [String(node.cid), node]))
+  const resolveDepth = (node, seen) => {
+    if (!node.parentId || !map.has(String(node.parentId)) || seen.has(node.cid)) return 1
+    seen.add(node.cid)
+    const parent = map.get(String(node.parentId))
+    if (!node.reply_to_username) node.reply_to_username = parent.nickname
+    return Math.min(maxDepth, resolveDepth(parent, seen) + 1)
+  }
+  for (const node of nodes) {
+    node.depth = resolveDepth(node, new Set())
+    if (node.digg_count > 10000) node.digg_count = (node.digg_count / 10000).toFixed(1) + 'w'
+  }
+  return nodes.filter(node => node.depth <= maxDepth)
+}
+
+/**
+ * 把扁平的楼中楼列表还原成树：模板据此嵌套渲染，连线才能从父级头像下逐级引到子级。
+ * @param {Array<any>} nodes buildReplyComments 的输出
+ * @returns {Array<any>}
+ */
+const buildReplyTree = (nodes) => {
+  if (!Array.isArray(nodes) || !nodes.length) return []
+  // 渲染器不带 filename，include 只能用绝对路径：把递归模板路径挂在节点上供模板 include 使用
+  const replyTpl = join(Version.pluginPath, 'resources', 'template', 'douyin', 'html', 'reply-node.html').replace(/\\/g, '/')
+  const map = new Map(nodes.map(node => [String(node.cid), { ...node, __tpl: replyTpl, children: [] }]))
+  const roots = []
+  for (const item of map.values()) {
+    const parent = item.parentId ? map.get(String(item.parentId)) : null
+    if (parent && parent !== item) parent.children.push(item)
+    else roots.push(item)
+  }
+  return roots
+}
+
+/**
+ * 拉取一条主评论下的子评论。
+ * 主评论接口会内联 `reply_comment`（首条回复），单独接口失败时仍能展示内联回复。
+ * @param {any} comment 主评论
+ * @param {number} limit 子评论数量
+ * @param {number} maxDepth 最大嵌套深度
+ * @param {any[]} emojidata 表情列表
+ * @returns {Promise<Array<any>>}
+ */
+const fetchReplyComments = async (comment, limit, maxDepth, emojidata) => {
+  if (limit <= 0 || maxDepth <= 0) return []
+  const merged = Array.isArray(comment.reply_comment) ? [...comment.reply_comment] : []
+  const seen = new Set(merged.map(reply => String(reply.cid)))
+  if (comment.aweme_id && comment.cid) {
+    try {
+      const replyData = await getDouyinCommentReplies({
+        aweme_id: comment.aweme_id,
+        comment_id: comment.cid,
+        number: limit
+      }, Config.cookies.douyin || '')
+      for (const reply of replyData?.data?.comments || []) {
+        const cid = String(reply.cid)
+        if (seen.has(cid)) continue
+        seen.add(cid)
+        merged.push(reply)
+      }
+    } catch (error) {
+      logger.warn(`[抖音] 获取评论 ${comment.cid} 的子评论失败: ${error?.message || error}`)
+    }
+  }
+  if (!merged.length) return []
+  return buildReplyComments(merged.slice(0, limit), maxDepth, emojidata)
+}
+
+/**
  * 处理抖音评论数据
  * @param {*} data - 完整的评论数据
  * @param {*} emojidata - 处理过后的emoji列表
@@ -63,10 +166,23 @@ const processCommentEmojis = (text, emojiData) => {
  */
 export async function douyinComments(data, emojidata) {
   let jsonArray = []
-  if (data.data.comments === null) return []
+  if (!Array.isArray(data?.data?.comments) || data.data.comments.length === 0) return { jsonArray: [] }
+  const commentLimit = resolveCommentLimit(Config.douyin.numcomment)
+  if (commentLimit <= 0) return { jsonArray: [] }
+  const subCommentLimit = resolveCommentLimit(Config.douyin.subCommentLimit)
+  const subCommentDepth = Math.max(0, Number(Config.douyin.subCommentDepth) || 0)
+  const sourceComments = data.data.comments.slice(0, commentLimit)
+
+  // 子评论并发拉取，避免逐条串行把评论图渲染拖成好几秒
+  const replyMap = new Map()
+  if (subCommentLimit > 0 && subCommentDepth > 0) {
+    await Promise.all(sourceComments.map(async (comment) => {
+      replyMap.set(comment.cid, await fetchReplyComments(comment, subCommentLimit, subCommentDepth, emojidata))
+    }))
+  }
 
   let id = 1
-  for (const comment of data.data.comments) {
+  for (const comment of sourceComments) {
     const cid = comment.cid
     const aweme_id = comment.aweme_id
     const nickname = comment.user.nickname
@@ -99,6 +215,8 @@ export async function douyinComments(data, emojidata) {
         : null
     const relativeTime = getRelativeTimeFromTimestamp(time)
     const reply_comment_total = comment.reply_comment_total
+    const replyComments = replyMap.get(cid) || []
+    const replyTree = buildReplyTree(replyComments)
     const commentObj = {
       id: id++,
       cid,
@@ -115,7 +233,10 @@ export async function douyinComments(data, emojidata) {
       status_label,
       is_At_user_id: userintextlongid,
       search_text,
-      reply_comment_total
+      reply_comment_total,
+      replyComments,
+      replyTree,
+      maxDepth: subCommentDepth
     }
     jsonArray.push(commentObj)
   }

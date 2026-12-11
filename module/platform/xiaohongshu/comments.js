@@ -1,5 +1,6 @@
 import Config from '../../utils/Config.js'
 import { processImageUrl } from '../../utils/ImageHelper.js'
+import { resolveCommentLimit } from '../common/commentLimit.js'
 
 const formatCount = (value) => value ?? 0
 
@@ -86,7 +87,8 @@ const formatSubComments = (comment, emojiData) => {
 }
 
 export const buildXiaohongshuCommentMessages = async (comments, emojiData = [], imageOptions = {}) => {
-  const limit = Math.max(1, Number(Config.xiaohongshu.numcomment || 5))
+  const limit = resolveCommentLimit(Config.xiaohongshu.numcomment)
+  if (limit <= 0) return []
   const normalized = Array.isArray(comments) ? comments : []
   const messages = []
 
