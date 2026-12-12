@@ -614,6 +614,8 @@ export const uploadFile = async (e, file, videoUrl, options) => {
       : e.isGroup ? e.group : e.friend
 
     if (useGroupFile) {
+      // 群文件上传不重试：NapCat 的 upload_group_file 返回失败时可能已经传完了一部分，
+      // 重试会向群里重复发送同一文件，故失败即报错
       return await withVideoUploadLock(videoLockKey(videoUrl, file.filepath), async () => {
         // 群文件上传大文件耗时可能远超适配器默认 60s 超时；一旦超时适配器会 terminate 整条连接
         // （日志表现为「请求超时」+ 后续回包变「未知消息」），故上传期间临时放宽该适配器超时

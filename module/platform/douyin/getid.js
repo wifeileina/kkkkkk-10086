@@ -1,4 +1,4 @@
-import { baseHeaders, Networks } from '../../utils/index.js'
+import { baseHeaders } from '../../utils/index.js'
 
 /**
  * @typedef {object} DouyinDataTypes
@@ -28,6 +28,45 @@ import { baseHeaders, Networks } from '../../utils/index.js'
  * @param {boolean} [log=true] 是否记录日志
  * @returns {Promise<DouyinIdData>} 成功返回作品信息对象，失败返回true（已回复错误）或空对象
  */
+/**
+ * 解析抖音短链：只读 302 响应的 Location 头，逐跳跟随，不下载落地页内容。
+ * 原实现走 getLongLink 会完整拉取跳转后的分享页（实测约 500ms），
+ * 这里仅取跳转地址（实测约 100ms），首次解析启动快约 400ms。
+ * @param {string} url 短链
+ * @param {number} [maxHops] 最多跟随跳数
+ * @returns {Promise<string>} 长链接；解析失败时返回原链接
+ */
+const resolveShortLink = async (url, maxHops = 3) => {
+  let current = url
+  for (let hop = 0; hop < maxHops; hop++) {
+    // 短链跳转偶发瞬时 DNS 失败（ENOTFOUND/EAI_AGAIN），重试一次再放弃
+    let location = ''
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(current, {
+          method: 'GET',
+          redirect: 'manual',
+          headers: baseHeaders,
+          signal: AbortSignal.timeout(5000)
+        })
+        location = res.headers.get('location') || ''
+        break
+      } catch {
+        if (attempt === 1) return current
+      }
+    }
+    if (!location) return current
+    try {
+      current = new URL(location, current).href
+    } catch {
+      return current
+    }
+    // 已经不在短链域名上，说明拿到了最终地址
+    if (!/v\.(?:douyin|iesdouyin)\.com/i.test(current)) break
+  }
+  return current
+}
+
 export const getDouyinID = async (url, log = true) => {
   /** @type {DouyinIdData} */
   let result = { type: 'undefined' }
@@ -36,13 +75,7 @@ export const getDouyinID = async (url, log = true) => {
     // 仅短链（v.douyin.com / v.iesdouyin.com）需要解析长链接；
     // 完整链接（www.douyin.com/video/*、live/*、modal_id=* 等）直接进入 URL 匹配，避免冗余整页请求拖慢解析启动
     if (/v\.(?:douyin|iesdouyin)\.com/i.test(url)) {
-      longLink = await new Networks({
-        url,
-        headers: baseHeaders,
-        // 短链跳转（v.douyin.com → www.iesdouyin.com → www.douyin.com）偶发瞬时 DNS 解析失败
-        // （ENOTFOUND/EAI_AGAIN），重试太少会让一次抖动直接判为「无法识别的链接」，故放宽重试
-        maxRetries: 3
-      }).getLongLink()
+      longLink = await resolveShortLink(url)
 
       // 处理获取长链接失败的情况
       if (!longLink || longLink === '') {
@@ -95,7 +128,10 @@ export const getDouyinID = async (url, log = true) => {
         (url) => /(?:video|article|note)\/\d+/.test(url),
         (url) => ({
           type: 'one_work',
-          aweme_id: url.match(/(?:video|article|note)\/(\d+)/)?.[1]
+          aweme_id: url.match(/(?:video|article|note)\/(\d+)/)?.[1],
+          // 链接类型仅用于选择解析链路（笔记走 note 分享页，视频走 video 分享页），
+          // 作品真实类型仍以接口返回数据为准
+          link_type: /note\/\d+/.test(url) ? 'note' : 'video'
         })
       ],
       // 图集/幻灯片作品链接 (slides)
@@ -105,7 +141,8 @@ export const getDouyinID = async (url, log = true) => {
         (url) => ({
           type: 'one_work',
           aweme_id: url.match(/slides\/(\d+)/)?.[1],
-          is_mp4: false
+          is_mp4: false,
+          link_type: 'slides'
         })
       ],
       [

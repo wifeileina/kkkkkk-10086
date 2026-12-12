@@ -1,7 +1,7 @@
 import { Base, Config, UploadRecord, Networks, Render, Common, downloadFile, downloadVideo, uploadFile, baseHeaders, processImageUrl, makeForwardMsg, makeForwardMsgBatched, buildForwardTitle, getRemoteFileSize, markParseFailed, markParseLimited, canBypassSizeLimit, overLimitHintMode, overLimitPermissionLabel, isCommandParse, shouldSkipInfoGraphic, markInfoGraphicSent, isImageFileSendMode, buildMediaName, sendMediaFiles, shouldArchiveMedia, getTierSizeLimitBytes, getAutoSizeLimitMb, buildTierMessage, buildQualityLabel, pickInfoCardTemplate, resolveInfoCardLayout, applyInfoCardLayout, analyzeCoverTone, buildSizeHint, fitTitleFor, pickInfoQuote, pickInfoCardAvatar, pickCartethyiaLine } from '../../utils/index.js'
 import { getCachedData, setCachedData, runSingleFlightData } from '../../utils/ResourceCache.js'
 import { getFirstUrl, getDouyinQualityHeight, getDouyinQualityRatio, getDouyinMusicUrl, getDouyinLiveVideoUrl, isDouyinClipVideo, getDouyinClipVideoUrl } from './utils.js'
-import { parseDouyinViaSharePage } from './sharePage.js'
+import { parseDouyinViaSharePage, fetchDouyinSlidesInfo } from './sharePage.js'
 import { fetchDouyinDetailViaBrowser } from './webapi.js'
 import { markdown } from '@karinjs/md-html'
 import { burnDanmaku } from '../common/danmaku.js'
@@ -9,6 +9,7 @@ import { buildLivePhotoMessages, buildLivePhotoTipMessage } from '../common/live
 import { douyinComments } from './index.js'
 import { resolveCommentLimit } from '../common/commentLimit.js'
 import { getDouyinWorkCoverUrl, isDouyinArticle, isDouyinVideo, parseJsonSafely } from './workType.js'
+import { getDouyinData } from './api.js'
 import fs from 'fs'
 
 /**
@@ -114,6 +115,47 @@ const buildDouyinNameParts = (aweme = {}) => {
 const buildDouyinForwardTitle = (aweme = {}) => buildForwardTitle(buildDouyinNameParts(aweme))
 
 /**
+ * 作者统计（粉丝 / 获赞）缓存。
+ * 作品详情与分享页数据里的 author 通常不带这两项，需要按 sec_uid 补一次用户主页数据；
+ * 按作者缓存 10 分钟，避免同一作者被频繁解析时反复请求（容易触发风控）。
+ */
+const AUTHOR_STATS_TTL = 10 * 60 * 1000
+const authorStatsCache = new Map()
+
+/**
+ * 补全作者统计：优先用作品数据自带的粉丝 / 获赞，缺失时请求用户主页数据。
+ * 请求失败只记 debug 日志，保持「无法获取」，不影响解析流程。
+ * @param {Record<string, any>} author 作品作者信息
+ * @returns {Promise<{follower_count: number|null, total_favorited: number|null}>}
+ */
+const resolveDouyinAuthorStats = async (author = {}) => {
+  const stats = {
+    follower_count: author.follower_count ?? null,
+    total_favorited: author.total_favorited ?? null
+  }
+  if (stats.follower_count != null && stats.total_favorited != null) return stats
+  const secUid = author.sec_uid
+  if (!secUid) return stats
+  const cached = authorStatsCache.get(secUid)
+  if (cached && Date.now() - cached.at < AUTHOR_STATS_TTL) return cached.stats
+  try {
+    const res = await getDouyinData('用户主页数据', { sec_uid: secUid, typeMode: 'strict' })
+    const user = res?.data?.user || {}
+    const next = {
+      follower_count: user.follower_count ?? stats.follower_count,
+      total_favorited: user.total_favorited ?? stats.total_favorited
+    }
+    // 上限保护：长时间运行后缓存不无限增长
+    if (authorStatsCache.size >= 200) authorStatsCache.clear()
+    authorStatsCache.set(secUid, { stats: next, at: Date.now() })
+    return next
+  } catch (error) {
+    logger.debug(`[抖音] 作者统计获取失败（忽略）: ${error?.message || error}`)
+    return stats
+  }
+}
+
+/**
  * 图文信息图：用首图当封面，字段与视频信息图保持一致。
  * 仅在开启 info 且需要发图时调用；失败只记录日志，不影响图片发送。
  */
@@ -143,6 +185,8 @@ const sendDouyinImageInfoCard = async (e, aweme = {}) => {
     const cardTitle = displayContent.includes('title') ? (cleanDesc || aweme.preview_title || '无标题') : ''
     const statistics = aweme.statistics || {}
     const author = aweme.author || {}
+    // 粉丝 / 获赞只在展示作者信息时才补取，不展示就不额外请求
+    const authorStats = displayContent.includes('author') ? await resolveDouyinAuthorStats(author) : null
     const music = aweme.music
     const card = {
       platform: 'douyin',
@@ -175,8 +219,8 @@ const sendDouyinImageInfoCard = async (e, aweme = {}) => {
           avatar: getFirstUrl(author.avatar_thumb) || getFirstUrl(author.avatar_larger),
           id: `抖音号 ${author.unique_id || author.short_id || '无法获取'}`,
           extra: [
-            { label: '粉丝', value: Common.count(author.follower_count) },
-            { label: '获赞', value: Common.count(author.total_favorited) }
+            { label: '粉丝', value: Common.count(authorStats?.follower_count) },
+            { label: '获赞', value: Common.count(authorStats?.total_favorited) }
           ]
         }
         : null,
@@ -371,6 +415,7 @@ export class DouYin extends Base {
     const content = parseJsonSafely(aweme.article_info?.article_content)
     const feData = parseJsonSafely(aweme.article_info?.fe_data)
     const articleHtml = markdown(content.markdown || aweme.desc || '', {})
+    const authorStats = await resolveDouyinAuthorStats(aweme.author || {})
 
     const img = await Render('douyin/article-work', {
       title: aweme.article_info?.article_title || aweme.desc || '抖音文章',
@@ -385,9 +430,9 @@ export class DouYin extends Base {
       avater_url: getFirstUrl(aweme.author?.avatar_thumb) || getFirstUrl(aweme.author?.avatar_larger),
       username: aweme.author?.nickname || '无法获取',
       douyin_id: aweme.author?.unique_id || aweme.author?.short_id || '无法获取',
-      total_favorited: Common.count(aweme.author?.total_favorited),
+      total_favorited: Common.count(authorStats.total_favorited),
       following_count: Common.count(aweme.author?.following_count),
-      follower_count: Common.count(aweme.author?.follower_count),
+      follower_count: Common.count(authorStats.follower_count),
       share_url: aweme.share_url || `https://www.douyin.com/article/${aweme.aweme_id}`
     })
     await this.e.reply(img)
@@ -424,24 +469,114 @@ export class DouYin extends Base {
           const VideoData = await runSingleFlightData(dataKey, async () => {
             const cached = getCachedData(dataKey)
             if (cached) return cached
-            // 首选：浏览器环境请求 Web API（绕 Argus 风控，可获动图 clip_type/video 字段）
-            // 已移除「聚合解析」首选：amagi 纯 HTTP 请求在此环境被抖音 Argus 风控稳定拦截，
-            // 每次必然失败后降级，仅徒增失败请求与 WARN 日志；浏览器方案已覆盖详情获取。
-            try {
-              const browserData = await fetchDouyinDetailViaBrowser(data.aweme_id)
-              if (browserData?.data?.aweme_detail != null) {
-                browserData._source = 'browser'
-                setCachedData(dataKey, browserData)
-                return browserData
+
+            const cookie = Config.cookies.douyin || ''
+            // 按链接类型排定链路顺序，避免对明显不匹配的接口发无效请求：
+            // slides 链接只可能是图集；视频/笔记作品走 slidesinfo 必定空返回。
+            const linkType = data.link_type || 'video'
+            const slidesFirst = linkType === 'slides'
+            const mainShareTypes = linkType === 'note' ? ['note'] : ['video']
+            const backupShareTypes = linkType === 'note' ? ['video'] : ['note']
+
+            // 链路 A：slidesinfo 接口（图集 / 合辑）
+            // 纯 HTTP + 匿名 ttwid 即可，返回的 images[] 原生带 clip_type/video。
+            const trySlidesInfo = async () => {
+              try {
+                const slidesData = await fetchDouyinSlidesInfo(data.aweme_id, cookie)
+                if (slidesData?.data?.aweme_detail) {
+                  setCachedData(dataKey, slidesData)
+                  return slidesData
+                }
+              } catch (error) {
+                logger.debug(`[抖音] slidesinfo 解析失败: ${error?.message || error}`)
               }
-              logger.warn(`[抖音] 浏览器解析返回空详情，降级分享页解析: ${data.aweme_id}`)
-            } catch (error) {
-              logger.warn(`[抖音] 浏览器解析失败，降级分享页解析: ${error?.message || error}`)
+              return null
             }
-            // 降级链路 2：浏览器不可用/失败时抓取分享页 HTML 中的 _ROUTER_DATA
-            const shareData = await parseDouyinViaSharePage(data.aweme_id, Config.cookies.douyin || '')
-            setCachedData(dataKey, shareData)
-            return shareData
+
+            // 链路 B：分享页 SSR（视频 / 笔记）
+            const trySharePage = async (pageTypes) => {
+              try {
+                const shareData = await parseDouyinViaSharePage(data.aweme_id, cookie, pageTypes)
+                if (shareData?.data?.aweme_detail) {
+                  setCachedData(dataKey, shareData)
+                  return shareData
+                }
+              } catch (error) {
+                logger.debug(`[抖音] 分享页解析失败: ${error?.message || error}`)
+              }
+              return null
+            }
+
+            // 分享页把图集归一化为 is_slides:false，且 images[] 丢失 clip_type / video 字段，
+            // 实况图会被当成静态图发出。因此分享页拿到 aweme_type=68（图文/图集）时，
+            // 必须改用 slidesinfo 的原始数据补全；slidesinfo 无数据（纯图文笔记）时沿用分享页结果。
+            const enrichGallery = async (shareData) => {
+              const detail = shareData?.data?.aweme_detail
+              const isGallery = detail?.aweme_type === 68 && Array.isArray(detail.images) && detail.images.length > 0
+              if (!isGallery || linkType === 'note') return shareData
+              const slidesData = await trySlidesInfo()
+              return slidesData || shareData
+            }
+
+            // 解析方式可在锅巴「高级设置 → 抖音解析方式」里启用与排序：
+            // HTTP = slidesinfo 图集接口 + 分享页 SSR；浏览器 = 无头浏览器（可绕 Argus 风控）
+            const useHttp = Config.advanced?.douyinParseHttp !== false
+            const useBrowser = Config.advanced?.douyinParseBrowser !== false
+            // 两个都关掉时按 HTTP 处理，避免抖音完全无法解析
+            const httpEnabled = useHttp || !useBrowser
+            const browserEnabled = useBrowser || !useHttp
+            const browserFirst = Config.advanced?.douyinParseOrder === 'browser'
+
+            // HTTP 链路：先走与链接类型匹配的主链路，再走另一条；
+            // 分享页备用路径单独放最后，避免常见的图集/视频作品多付一次页面请求
+            const tryHttpChain = async () => {
+              if (!httpEnabled) return null
+              const primary = slidesFirst
+                ? await trySlidesInfo()
+                : await enrichGallery(await trySharePage(mainShareTypes))
+              if (primary) return primary
+
+              const secondary = slidesFirst
+                ? await trySharePage(mainShareTypes)
+                : await trySlidesInfo()
+              if (secondary) return secondary
+
+              if (!slidesFirst) {
+                const tertiary = await trySharePage(backupShareTypes)
+                if (tertiary) return tertiary
+              }
+              return null
+            }
+
+            // 浏览器链路：携带 UIFID，可绕过部分风控；默认用完即关，
+            // 如需常驻加速可开启高级设置里的实验性选项 douyinBrowserKeepAlive
+            const tryBrowser = async () => {
+              if (!browserEnabled) return null
+              try {
+                const browserData = await fetchDouyinDetailViaBrowser(data.aweme_id)
+                if (browserData?.data?.aweme_detail != null) {
+                  browserData._source = 'browser'
+                  setCachedData(dataKey, browserData)
+                  return browserData
+                }
+              } catch (error) {
+                logger.debug(`[抖音] 浏览器解析失败: ${error?.message || error}`)
+              }
+              return null
+            }
+
+            const steps = browserFirst
+              ? [[tryBrowser, '浏览器'], [tryHttpChain, 'HTTP']]
+              : [[tryHttpChain, 'HTTP'], [tryBrowser, '浏览器']]
+            for (let i = 0; i < steps.length; i++) {
+              const [step, name] = steps[i]
+              const result = await step()
+              if (result) return result
+              if (i === 0) {
+                logger.debug(`[抖音] ${name} 解析未取到数据，继续尝试 ${steps[i + 1][1]}: ${data.aweme_id}`)
+              }
+            }
+            throw new Error('所有解析链路均未取到作品详情')
           })
           if (VideoData.data.aweme_detail === null) {
             throw new Error('获取作品详情失败，可能是因为该作品已被删除或设置为私密。')
@@ -1055,10 +1190,14 @@ export class DouYin extends Base {
               // 作者资料直接取自已解析到的作品详情(aweme.author,浏览器解析已带完整作者统计)，
               // 不再额外请求易被抖音风控的「用户主页数据」接口，避免每次解析都因接口失败报 WARN
               const authorOf = aweme.author || {}
+              // 粉丝 / 获赞只在展示作者信息时才补取
+              const authorStats = displayContent.includes('author')
+                ? await resolveDouyinAuthorStats(authorOf)
+                : null
               const userProfileView = {
                 ip_location: authorOf.ip_location,
-                follower_count: Common.count(authorOf.follower_count),
-                total_favorited: Common.count(authorOf.total_favorited),
+                follower_count: Common.count(authorStats?.follower_count),
+                total_favorited: Common.count(authorStats?.total_favorited),
                 aweme_count: Common.count(authorOf.aweme_count)
               }
               const musicInfo = aweme.music

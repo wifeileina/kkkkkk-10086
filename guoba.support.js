@@ -500,6 +500,20 @@ const schemas = [
   num('xiaohongshu.parseConcurrency', '小红书解析并发', 1, 10, '个', '小红书在 bot 内的解析并发数，超出后在该平台队列内排队'),
   num('advanced.livePhotoConcurrency', '多任务实况', 0, 4, '路', '多个实况任务（多群/多链接同时解析）之间的合成并发；同一个图集内部仍保持串行合成。0 表示按机器当前可用内存自动决定（默认，推荐）；手动填写则固定并发。每个合成任务约按 512MB 峰值内存估算，内存紧张时自动退回 1'),
   num('upload.downloadConcurrency', '视频下载分片数', 2, 8, '路', '全平台生效：控制抖音/B站/快手/小红书 视频下载时的分片并发路数。仅对支持 Range 请求的大文件生效，不支持时自动回退单线程。建议保持默认 4 路，过高可能触发服务器限流'),
+  divider('渲染加速'),
+  sw('advanced.renderImagePreload', '渲染前图片本地化', '渲染评论图 / 信息图前，把其中的头像、封面、表情包并发下载到本地再截图。开启后页面不必等待各平台 CDN，单张图渲染可从 5 秒以上降到 1 秒内；本地缓存超过 24 小时或 200MB 自动清理'),
+  divider('抖音解析方式'),
+  { ...sw('advanced.douyinParseHttp', 'HTTP 解析', '图集接口 + 分享页，快且省内存'), inline: true },
+  { ...sw('advanced.douyinParseBrowser', '浏览器解析', '可绕风控，冷启动慢、约 1GB 内存'), inline: true },
+  {
+    ...radio('advanced.douyinParseOrder', '优先顺序', [
+      option('HTTP 优先', 'http'),
+      option('浏览器优先', 'browser')
+    ], '前一种取不到时自动换下一种；都关闭时按 HTTP 处理'),
+    inline: true
+  },
+  divider('实验性'),
+  sw('advanced.douyinBrowserKeepAlive', '抖音浏览器常驻（实验性）', '开启浏览器解析后生效：关闭时浏览器用完即关，不占用常驻内存，下次解析需冷启动约 6~9 秒；开启后常驻复用（约 0.3 秒），代价是常驻占用约 1GB 内存，内存较小的机器不建议开启'),
   divider('惰解析'),
   sw('advanced.manualParseEnabled', '启用惰解析', '开启后，列表中的群只有带解析指令（如 #解析 / #xk解析）的消息才会被解析，裸链接/纯图片不再自动解析'),
   {

@@ -55,6 +55,19 @@ files.forEach((fileName, index) => {
 
 export { apps }
 
+// 预热抖音分享页所需的匿名 ttwid：首次解析时省掉一次注册往返（约 400ms）。
+// 后台执行，不阻塞插件启动，失败也不影响后续按需注册。
+import('./module/platform/douyin/sharePage.js')
+  .then(mod => mod.ensureTtwid())
+  .catch(() => { })
+
+// 预热渲染后端 Chromium：首次出图需冷启动约 4~5 秒（实测 4.9s → 后续 0.33s），
+// 后台提前启动可让第一条解析不再等待浏览器启动。
+// 走 browserInit() 而非 createBrowser()，该方法自带单飞锁，与首次真实渲染并发时不会重复启动。
+import('../../lib/puppeteer/puppeteer.js')
+  .then(mod => mod.default?.browserInit?.())
+  .catch(() => { })
+
 logger.info('---------- ₍˄·͈༝·͈˄*₎◞ ̑̑ -----------')
 logger.info('kkkkkk-10086初始化~')
 logger.info('Created By ikenxuan')

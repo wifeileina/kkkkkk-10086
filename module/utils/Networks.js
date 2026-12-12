@@ -118,6 +118,29 @@ export const baseHeaders = {
 }
 
 /**
+ * 模块级共享连接池。
+ * keepAlive 只有复用同一个 Agent 时才生效：按实例创建 Agent 会让每个请求都重新做 TLS 握手。
+ * 超时用固定值（socket 空闲回收），单个请求的超时仍由 axios 的 timeout 控制。
+ */
+const sharedAgentOptions = {
+  keepAlive: true,
+  keepAliveMsecs: 1000,
+  maxSockets: 64,
+  maxFreeSockets: 32,
+  timeout: 60000,
+  scheduling: 'fifo'
+}
+const sharedHttpAgent = new http.Agent(sharedAgentOptions)
+/** @type {import('https').AgentOptions} */
+const sharedHttpsAgent = new https.Agent({
+  ...sharedAgentOptions,
+  rejectUnauthorized: false,
+  minVersion: 'TLSv1',
+  maxVersion: 'TLSv1.3',
+  secureOptions: constants.SSL_OP_NO_SSLv2 | constants.SSL_OP_NO_SSLv3 | constants.SSL_OP_NO_COMPRESSION
+})
+
+/**
  * 轻量探测远程文件大小（字节）。复用 getHeaders 的短超时 GET + 立即销毁流的做法，避免真正下载。
  * @param {string} url 远程资源地址
  * @param {Record<string, string>} [headers] 额外请求头
@@ -176,26 +199,10 @@ export class Networks {
       auth: Config.request.proxy.auth
     } : false
 
-    /** @type {'fifo'} */
-    const scheduling = 'fifo'
-    const agentOptions = {
-      keepAlive: true,
-      keepAliveMsecs: 1000,
-      maxSockets: 64,
-      maxFreeSockets: 32,
-      timeout: this.timeout,
-      scheduling
-    }
-    /** @type {import('https').AgentOptions} */
-    const httpsAgentOptions = {
-      ...agentOptions,
-      rejectUnauthorized: false,
-      minVersion: 'TLSv1',
-      maxVersion: 'TLSv1.3',
-      secureOptions: constants.SSL_OP_NO_SSLv2 | constants.SSL_OP_NO_SSLv3 | constants.SSL_OP_NO_COMPRESSION
-    }
-    this.httpAgent = new http.Agent(agentOptions)
-    this.httpsAgent = new https.Agent(httpsAgentOptions)
+    // 连接池按实例创建会导致 keepAlive 完全失效（每次请求都新建 TLS 连接，多付 100~200ms 握手），
+    // 这里改为模块级共享 agent：同域请求可复用连接，显著降低连续请求的启动延迟。
+    this.httpAgent = sharedHttpAgent
+    this.httpsAgent = sharedHttpsAgent
 
     this.axiosInstance = axios.create({
       timeout: this.timeout,

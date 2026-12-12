@@ -38,6 +38,22 @@ const getVideoResolution = async filepath => {
   return { width: 1920, height: 1080 }
 }
 
+/** unicode emoji：libass 无法渲染彩色字形（会显示成方框），统一剔除 */
+const UNICODE_EMOJI = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{1F1E6}-\u{1F1FF}\uFE0F]/gu
+
+/**
+ * 处理抖音弹幕文本中的表情。
+ * 抖音表情以 [钱]、[微笑] 这类标签存在于弹幕文本中，但 ASS 字幕无法嵌入图片
+ * （libass 也不支持彩色 emoji 字形，指定 emoji 字体会渲染成方框），
+ * 因此表情标签原样保留，只剔除会渲染成方框的 unicode emoji。
+ * @param {string} text 原始弹幕
+ * @returns {string} 清理后的文本
+ */
+export const stripDouyinEmoji = (text) => String(text || '')
+  .replace(UNICODE_EMOJI, '')
+  .replace(/\s{2,}/g, ' ')
+  .trim()
+
 const normalizeDanmaku = (source, item) => {
   if (source === 'bilibili') {
     return {
@@ -49,7 +65,7 @@ const normalizeDanmaku = (source, item) => {
 
   return {
     time: Number(item.offset_time || item.time || 0) / 1000,
-    text: item.text,
+    text: stripDouyinEmoji(item.text),
     mode: 1
   }
 }

@@ -64,3 +64,28 @@ fileSendArchiveMinCount: 3
 # 自动模式按每个合成任务约 512MB 峰值内存估算，预留 512MB 给 Bot 与系统，
 # 最多 4 路且不超过 CPU 核数 - 1；内存紧张时自动退回 1。
 livePhotoConcurrency: 0
+
+# ===== 渲染加速 =====
+# 渲染前把评论图 / 信息图里的远程图片（头像、封面、表情包）并发下载到本地再截图。
+# 开启（默认）：页面不必等内容 CDN，单张图渲染可从 5s+ 降到 1s 内；
+# 关闭：图片由页面直接加载，渲染耗时取决于各平台 CDN 速度。
+# 本地缓存位于 temp/<插件名>/render-img，超过 24 小时或 200MB 会自动清理。
+renderImagePreload: true
+
+# ===== 实验性：抖音浏览器常驻 =====
+# 抖音解析主链路已改为纯 HTTP（slidesinfo 图集接口 + 分享页 SSR），
+# 无头浏览器仅在两条链路都取不到数据时兜底。
+# 关闭（默认）：兜底浏览器用完即关，不占用常驻内存，下次兜底需冷启动约 6~9 秒；
+# 开启：浏览器与已初始化页面常驻，兜底解析可直接复用（约 0.3 秒），
+#       代价是常驻占用约 1GB 内存（系统内存紧张时由 swap 兜底，仅自身 RSS 超阈值才释放）。
+# 注意：该模式为实验性选项，机器内存较小时不建议开启。
+douyinBrowserKeepAlive: false
+
+# ===== 抖音解析方式（启用 / 排序） =====
+# HTTP 链路：图集接口（slidesinfo）+ 分享页 SSR，纯 HTTP 请求，速度快、几乎不占内存。
+# 浏览器链路：无头浏览器打开分享页取数据，可绕过部分风控，但冷启动慢、占用内存高。
+# 两项都关闭时按「HTTP 链路」处理，避免抖音完全无法解析。
+douyinParseHttp: true
+douyinParseBrowser: true
+# 解析顺序：http = 先 HTTP 后浏览器；browser = 先浏览器后 HTTP
+douyinParseOrder: http

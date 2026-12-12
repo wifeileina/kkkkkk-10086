@@ -54,12 +54,21 @@ const extractCookie = (setCookieHeaders, name) => {
  * @param {string} [existingCookie] 已有 cookie，优先沿用其中的 ttwid
  * @returns {Promise<string>} 完整的 Cookie 头（含 ttwid）
  */
+/** 把 ttwid 合并进 Cookie 头；已有同名项时保持原值不重复 */
+const withTtwid = (baseCookie, ttwid) => {
+  if (!ttwid) return baseCookie
+  if (extractCookie([baseCookie], 'ttwid')) return baseCookie
+  return baseCookie ? `${baseCookie}; ttwid=${ttwid}` : `ttwid=${ttwid}`
+}
+
 export const ensureTtwid = async (existingCookie = '') => {
   const baseCookie = existingCookie || ''
   const existingTtwid = extractCookie([baseCookie], 'ttwid') || ttwidCached
   if (existingTtwid) {
     ttwidCached = existingTtwid
-    return baseCookie
+    // 缓存命中时必须把 ttwid 拼回 Cookie 头：
+    // 此前直接返回 baseCookie（常为空串）会导致后续请求不带 ttwid，抖音返回不含 _ROUTER_DATA 的空壳页
+    return withTtwid(baseCookie, existingTtwid)
   }
 
   try {
@@ -83,9 +92,8 @@ export const ensureTtwid = async (existingCookie = '') => {
     const ttwid = extractCookie(setCookieHeaders, 'ttwid')
     if (ttwid) {
       ttwidCached = ttwid
-      const updated = baseCookie ? `${baseCookie}; ttwid=${ttwid}` : `ttwid=${ttwid}`
       logger.debug(`[抖音分享页] ttwid 注册成功`)
-      return updated
+      return withTtwid(baseCookie, ttwid)
     }
     logger.debug('[抖音分享页] ttwid 注册未返回 cookie，将匿名请求')
     return baseCookie
@@ -146,15 +154,30 @@ const QUALITY_LADDER = [
  * @param {number} srcH 原画高
  * @returns {Promise<Array>} bit_rate 数组；探测全失败时返回空数组，由上层远程探测兜底
  */
+/**
+ * 单档体积探测的超时预算。
+ * 该探测只用于档位展示体积与「体积上限自动降档」判断，不该拖长解析：
+ * 实测 CDN 单档 600~2100ms 波动，取 1200ms 上限，超时档位视为不可用（自动降级时跳过该档）。
+ */
+const PROBE_TIMEOUT_MS = 1200
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+
 const buildProbedBitRate = async (playUri, srcW, srcH) => {
   if (!playUri) return []
   const shortSide = srcW > 0 && srcH > 0 ? Math.min(srcW, srcH) : 0
   const ladder = QUALITY_LADDER.filter(item => !shortSide || item.height <= shortSide)
+  // 各档位探测互不依赖，并发执行：串行时 4~5 档累计 2s 以上，是分享页链路的主要耗时来源
+  const sizes = await Promise.all(ladder.map(item => {
+    const url = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${playUri}&ratio=${item.ratio}&line=0`
+    return Promise.race([
+      getRemoteFileSize(url, { Referer: 'https://www.douyin.com/' }),
+      sleep(PROBE_TIMEOUT_MS).then(() => 0)
+    ]).then(size => ({ item, url, size }))
+  }))
+
   const probed = []
   const seen = new Set()
-  for (const item of ladder) {
-    const url = `https://aweme.snssdk.com/aweme/v1/play/?video_id=${playUri}&ratio=${item.ratio}&line=0`
-    const size = await getRemoteFileSize(url, { Referer: 'https://www.douyin.com/' })
+  for (const { item, url, size } of sizes) {
     if (!(size > 0)) continue
     const key = Math.round(size / 1024)
     if (seen.has(key)) continue
@@ -274,32 +297,92 @@ const normalizeAwemeDetail = async (raw) => {
 }
 
 /**
- * 通过分享页解析抖音作品（Web API 降级链路）
+ * 通过分享页解析抖音作品（视频 / 笔记）
+ * 依次尝试 video 页与 note 页：笔记作品在 video 页拿不到 SSR 数据。
  * @param {string} awemeId 作品 ID
  * @param {string} [cookie] 现有 Cookie
+ * @param {string[]} [pageTypes] 分享页类型尝试顺序，默认先 video 后 note；
+ *   笔记作品只在 note 页有 SSR 数据，按链接类型传入可少发一次无效请求
  * @returns {Promise<{ data: { aweme_detail: Object } }>} amagi 兼容结构
  */
-export const parseDouyinViaSharePage = async (awemeId, cookie = '') => {
+export const parseDouyinViaSharePage = async (awemeId, cookie = '', pageTypes = ['video', 'note']) => {
   const cookieWithTtwid = await ensureTtwid(cookie)
-  const url = `https://www.iesdouyin.com/share/video/${awemeId}/`
+  const headers = getShareHeaders(cookieWithTtwid)
+
+  let lastError = null
+  for (const type of pageTypes) {
+    try {
+      const networks = new Networks({
+        url: `https://www.iesdouyin.com/share/${type}/${awemeId}/`,
+        headers,
+        timeout: 15000,
+        maxRetries: 1,
+        type: 'text'
+      })
+      const html = await networks.getData()
+      const raw = pickVideoData(extractRouterData(html))
+      if (!raw) throw new Error(`分享页(${type})未找到作品数据`)
+
+      const awemeDetail = await normalizeAwemeDetail(raw)
+      logger.mark(`[抖音分享页] 解析成功: ${awemeId} (${awemeDetail.author?.nickname || '未知作者'})`)
+      // _source 标记用于上游判断数据来源（多群并发单飞时也能正确识别）
+      return { data: { aweme_detail: awemeDetail }, _source: 'sharePage' }
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw new Error(`分享页解析失败: ${lastError?.message || '未找到作品数据'} (${awemeId})`)
+}
+
+/**
+ * 通过 slidesinfo 接口解析图集 / 合辑（含实况与视频片段）
+ *
+ * 该接口只需匿名 ttwid，不需要 a_bogus 签名，返回的 images[] 原生带
+ * clip_type 与 video 字段，是目前判断「图集里插入的视频片段」最可靠的数据源。
+ * 视频 / 笔记作品会返回空列表，由分享页链路处理。
+ * @param {string} awemeId 作品 ID
+ * @param {string} [cookie] 现有 Cookie
+ * @returns {Promise<{ data: { aweme_detail: Object } } | null>} 无图集数据时返回 null
+ */
+export const fetchDouyinSlidesInfo = async (awemeId, cookie = '') => {
+  const cookieWithTtwid = await ensureTtwid(cookie)
+  const params = new URLSearchParams({
+    reflow_source: 'reflow_page',
+    web_id: '1',
+    device_id: '1',
+    aweme_ids: `[${awemeId}]`,
+    request_source: '200'
+  })
 
   const networks = new Networks({
-    url,
-    headers: getShareHeaders(cookieWithTtwid),
+    url: `https://www.iesdouyin.com/web/api/v2/aweme/slidesinfo/?${params}`,
+    headers: {
+      'User-Agent': SHARE_UA,
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      Referer: `https://www.iesdouyin.com/share/slides/${awemeId}/`,
+      // 使用 slides 页作为 Referer 才能命中该接口，缺失时返回空列表
+      ...(cookieWithTtwid ? { Cookie: cookieWithTtwid } : {})
+    },
     timeout: 15000,
-    maxRetries: 2,
+    maxRetries: 1,
     type: 'text'
   })
 
-  const html = await networks.getData()
-  const routerData = extractRouterData(html)
-  const raw = pickVideoData(routerData)
-  if (!raw) {
-    throw new Error(`分享页解析失败，未在页面中找到作品数据: ${awemeId}`)
+  const text = await networks.getData()
+  let json = null
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return null
   }
 
-  const awemeDetail = await normalizeAwemeDetail(raw)
-  logger.mark(`[抖音分享页] 降级解析成功: ${awemeId} (${awemeDetail.author?.nickname || '未知作者'})`)
-  // _source 标记用于上游判断数据来源（多群并发单飞时也能正确识别）
-  return { data: { aweme_detail: awemeDetail }, _source: 'sharePage' }
+  const detail = json?.aweme_details?.[0]
+  // 视频 / 笔记作品该接口返回空数组，交给分享页链路
+  if (!detail) return null
+  // 图集数据可能缺少分享页归一化时补的字段，只做必要兜底
+  if (!Array.isArray(detail.images) || !detail.images.length) return null
+
+  detail.preview_title = detail.preview_title || detail.desc || '抖音图集'
+  logger.mark(`[抖音图集] 解析成功: ${awemeId} (${detail.author?.nickname || '未知作者'}, ${detail.images.length} 项)`)
+  return { data: { aweme_detail: detail }, _source: 'slidesinfo' }
 }
